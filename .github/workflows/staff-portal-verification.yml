@@ -1,20 +1,27 @@
 name: Staff portal verification
 
 on:
-  workflow_dispatch:
-    inputs:
-      confirm_feature_branch:
-        description: Confirm this is the isolated staff-portal feature branch
-        required: true
-        type: boolean
-        default: false
+  push:
+    branches:
+      - arena/3f0adfdc-school-platform
+    paths:
+      - .github/workflows/staff-portal-verification.yml
+      - backend/src/SchoolPlatform.Api/Endpoints/AssessmentSetupEndpoints.cs
+      - backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs
+      - frontend/web/package.json
+      - frontend/web/package-lock.json
+      - frontend/web/src/app/app/[tenantSlug]/(portal)/teacher/[section]/page.tsx
+      - frontend/web/src/components/assessments/assessment-workspace.tsx
+      - frontend/web/src/components/teacher/**
+      - frontend/web/src/lib/teacher-assessment-selection.ts
+      - frontend/web/src/types/teacher.ts
+      - frontend/web/tests/teacher-*.mjs
 
 permissions:
   contents: read
 
 jobs:
   frontend:
-    if: inputs.confirm_feature_branch == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +48,6 @@ jobs:
           tests/teacher-assessment-eligibility.mjs
 
   assessment-api:
-    if: inputs.confirm_feature_branch == true
     runs-on: ubuntu-latest
     services:
       postgres:
