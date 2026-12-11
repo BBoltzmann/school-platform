@@ -11,6 +11,10 @@ async function signIn(page: import("@playwright/test").Page, email: string) {
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(fixture.password);
   await page.getByRole("button", { name: /sign in/i }).click();
+  await page.waitForTimeout(750);
+  if (!page.url().includes(`/app/${fixture.tenant}/`)) {
+    throw new Error(`Sign-in did not reach the teacher app. Page says: ${(await page.locator("body").innerText()).slice(0, 600)}`);
+  }
   await expect(page).toHaveURL(new RegExp(`/app/${fixture.tenant}/`));
 }
 
