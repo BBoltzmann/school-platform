@@ -38,14 +38,26 @@ jobs:
         run: npm run build
       - name: Focused staff workflow tests
         working-directory: frontend/web
-        run: >-
-          node --test
-          tests/teacher-dashboard-sections.mjs
-          tests/teacher-grade-selection.mjs
-          tests/teacher-gradebook-roster.mjs
-          tests/teacher-student-picker.mjs
-          tests/teacher-class-timetable.mjs
-          tests/teacher-assessment-eligibility.mjs
+        run: |
+          set -o pipefail
+          node --test \
+            tests/teacher-dashboard-sections.mjs \
+            tests/teacher-grade-selection.mjs \
+            tests/teacher-gradebook-roster.mjs \
+            tests/teacher-student-picker.mjs \
+            tests/teacher-class-timetable.mjs \
+            tests/teacher-assessment-eligibility.mjs 2>&1 | tee /tmp/teacher-frontend-tests.log
+      - name: Publish frontend test counts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('/tmp/teacher-frontend-tests.log').read_text() if Path('/tmp/teacher-frontend-tests.log').exists() else 'No test log produced.'
+          summary = ' / '.join(text.splitlines()[-12:])
+          print('::notice title=Focused frontend test summary::' + summary.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          with open(__import__('os').environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('### Focused frontend test output: ' + summary + '\n')
+          PY
 
   assessment-api:
     runs-on: ubuntu-latest
@@ -81,36 +93,38 @@ jobs:
             --filter FullyQualifiedName~TeacherAssessmentSetupTests \
             --logger "trx;LogFileName=teacher-assessment.trx" \
             --results-directory TestResults 2>&1 | tee /tmp/teacher-assessment.log
-      - name: Publish test diagnostics and counts
+      - name: Publish assessment test diagnostics and counts
         if: always()
-        run: |
-          {
-            echo '### Assessment integration run';
-            echo '```text';
-            if [ -f /tmp/teacher-assessment.log ]; then tail -n 180 /tmp/teacher-assessment.log; else echo 'No dotnet test log was produced.'; fi
-            echo '```';
-            python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          files = glob.glob('TestResults/*.trx')
-          if not files:
-              print('TRX: no result file produced')
-          else:
-              root = ET.parse(files[0]).getroot()
-              counters = next((e for e in root.iter() if e.tag.endswith('Counters')), None)
-              print('TRX counters:', counters.attrib if counters is not None else 'missing')
-              for result in root.iter():
-                  if result.tag.endswith('UnitTestResult') and result.attrib.get('outcome') not in ('Passed', 'NotExecuted'):
-                      print('FAILED:', result.attrib.get('testName'), result.attrib.get('outcome'))
-                      for msg in result.iter():
-                          if msg.tag.endswith('Message') or msg.tag.endswith('StackTrace'):
-                              print(msg.text or '')
-          PY
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Require both focused tests to execute and pass
-        if: steps.integration.outcome == 'success'
+        env:
+          TEST_OUTCOME: ${{ steps.integration.outcome }}
         run: |
           python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
+          import glob, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          log = Path('/tmp/teacher-assessment.log').read_text() if Path('/tmp/teacher-assessment.log').exists() else 'No dotnet test log produced.'
+          results = glob.glob('TestResults/*.trx')
+          counters = None
+          if results:
+              root = ET.parse(results[0]).getroot()
+              element = next((item for item in root.iter() if item.tag.endswith('Counters')), None)
+              counters = element.attrib if element is not None else None
+          details = ' | '.join(log.splitlines()[-45:])
+          if counters:
+              details = 'TRX counters=' + str(counters) + ' | ' + details
+          details = ('integration step outcome=' + os.environ['TEST_OUTCOME'] + ' | ' + details)
+          escaped = details.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::notice title=Assessment integration diagnostics::' + escaped[-6000:])
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### Assessment integration diagnostics\n\n' + details + '\n')
+          PY
+      - name: Require both focused tests to execute and pass
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.integration.outcome }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          assert os.environ['TEST_OUTCOME'] == 'success', 'dotnet test step did not succeed'
           files = glob.glob('TestResults/*.trx')
           assert files, 'No TRX result found'
           root = ET.parse(files[0]).getroot()
