@@ -246,6 +246,25 @@ jobs:
           tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"
           exit "$result"
+      - name: Publish browser run details
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          log = Path('/tmp/e2e-playwright.log')
+          if not log.exists():
+              print('::warning::Playwright did not produce a log; inspect the preceding startup step.')
+              raise SystemExit(0)
+          text = log.read_text(errors='replace')
+          lines = text.splitlines()
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
+          escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
+          print('::error title=Playwright browser diagnostics::' + escaped)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### Playwright browser diagnostics' + chr(10) + chr(10) + '```text' + chr(10) + excerpt + chr(10) + '```' + chr(10))
+          PY
       - name: Upload browser report and service logs
         if: always()
         uses: actions/upload-artifact@v4
