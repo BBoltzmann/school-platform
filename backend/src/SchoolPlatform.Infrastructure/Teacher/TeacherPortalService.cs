@@ -31,9 +31,9 @@ public sealed class TeacherPortalService(SchoolPlatformDbContext database, ITena
         var tenantId = tenantContext.TenantId;
         var userId = currentUser.UserId;
         var staffId = await database.StaffMembers.Where(x => x.TenantId == tenantId && x.UserId == userId && x.IsActive && x.IsTeachingStaff).Select(x => (Guid?)x.Id).SingleOrDefaultAsync(cancellationToken) ?? throw new InvalidOperationException("Teacher profile was not found.");
-        if (!await database.TeachingAssignments.AnyAsync(x => x.TenantId == tenantId && x.StaffMemberId == staffId && x.ClassGroupId == classGroupId && x.IsActive, cancellationToken)) throw new UnauthorizedAccessException("You do not teach this class.");
-        var session = await database.AcademicSessions.Where(x => x.TenantId == tenantId && x.IsCurrent && x.IsActive).Select(x => x.Id).FirstOrDefaultAsync(cancellationToken);
-        return await GetTimetableAsync(tenantId, null, classGroupId, session, null, cancellationToken);
+        var sessionId = await database.AcademicSessions.AsNoTracking().Where(x => x.TenantId == tenantId && x.IsCurrent && x.IsActive).OrderByDescending(x => x.StartDate).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(cancellationToken);
+        if (sessionId is null || !await database.TeachingAssignments.AnyAsync(x => x.TenantId == tenantId && x.StaffMemberId == staffId && x.AcademicSessionId == sessionId && x.ClassGroupId == classGroupId && x.IsActive, cancellationToken)) throw new UnauthorizedAccessException("You do not teach this class in the current academic session.");
+        return await GetTimetableAsync(tenantId, null, classGroupId, sessionId.Value, null, cancellationToken);
     }
 
     private async Task<List<TeacherTimetableEntryResult>> GetTimetableAsync(Guid tenantId, Guid? staffId, Guid? classGroupId, Guid sessionId, Guid? termId, CancellationToken cancellationToken)
