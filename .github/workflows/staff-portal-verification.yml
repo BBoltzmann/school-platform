@@ -187,6 +187,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Apply migrations to disposable PostgreSQL
         run: |
+          dotnet restore backend/SchoolPlatform.sln
           dotnet tool restore
           dotnet ef database update --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api
       - name: Start isolated API
