@@ -66,13 +66,17 @@ jobs:
       - name: Apply EF migrations to the disposable database (env-provided credentials)
         shell: bash
         run: |
-          dotnet restore backend/SchoolPlatform.sln
-          dotnet tool restore
-          ConnectionStrings__DefaultConnection="$SCHOOL_PLATFORM_E2E_CONNECTION" \
-          Jwt__Key="$E2E_JWT_KEY" Jwt__Issuer="$E2E_JWT_ISSUER" Jwt__Audience="$E2E_JWT_AUDIENCE" \
-          dotnet ef database update \
-            --project backend/src/SchoolPlatform.Infrastructure \
-            --startup-project backend/src/SchoolPlatform.Api
+          set -o pipefail
+          (
+            dotnet restore backend/SchoolPlatform.sln
+            dotnet tool restore
+            ConnectionStrings__DefaultConnection="$SCHOOL_PLATFORM_E2E_CONNECTION" \
+            Jwt__Key="$E2E_JWT_KEY" Jwt__Issuer="$E2E_JWT_ISSUER" Jwt__Audience="$E2E_JWT_AUDIENCE" \
+            dotnet ef database update \
+              --project backend/src/SchoolPlatform.Infrastructure \
+              --startup-project backend/src/SchoolPlatform.Api
+          ) 2>&1 | tee /tmp/ef-step.log
+          test ${PIPESTATUS[0]} -eq 0
 
       - name: Build ASP.NET API (Release)
         shell: bash
@@ -267,6 +271,8 @@ jobs:
         if: failure()
         shell: bash
         run: |
+          tail -c 3000 /tmp/ef-step.log 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' > /tmp/ef-tail.txt || true
+          echo "::error title=E2E EF migrations step tail::$(cat /tmp/ef-tail.txt | head -c 2800)"
           tail -c 3000 /tmp/e2e-step.log 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' > /tmp/e2e-tail.txt || true
           echo "::error title=Seed/verify step output tail::$(cat /tmp/e2e-tail.txt | head -c 2800)"
           tail -c 2000 /tmp/api.log 2>/dev/null | tr '\n' ' ' > /tmp/api-tail.txt || true
