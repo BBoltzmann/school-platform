@@ -157,7 +157,7 @@ jobs:
           TMP_HEADERS=$(mktemp)
           LOGIN_BODY=$(curl -s -D "$TMP_HEADERS" -X POST "$E2E_WEB_URL/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$E2E_ADMIN_EMAIL\",\"tenantSlug\":\"$E2E_TENANT_SLUG\",\"password\":\"$E2E_ADMIN_PASSWORD\"}")
           echo "login body: $LOGIN_BODY"
-          COOKIE=$(sed -n -E 's/^[Ss][Ee][Tt]-[Cc][Oo][Kk][Ii][Ee]:[[:space:]]*([^;]+).*/\1/p' "$TMP_HEADERS" | tr -d '\r\n' | grep -E '^school_platform_token=' | head -1 || true)
+          COOKIE=$(sed -n -E 's/^[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]:[[:space:]]*([^;]+).*/\1/p' "$TMP_HEADERS" | tr -d '\r\n' | grep -E '^school_platform_token=' | head -1 || true)
           [ -n "$COOKIE" ] || { echo "no session cookie in login response"; cat "$TMP_HEADERS"; exit 1; }
           echo "session cookie captured (name: school_platform_token)"
 
