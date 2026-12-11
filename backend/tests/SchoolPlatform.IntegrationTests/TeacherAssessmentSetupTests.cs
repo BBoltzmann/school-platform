@@ -20,7 +20,7 @@ public sealed class TeacherAssessmentSetupTests
     {
         using var factory = new AuthenticationFactory();
         using var client = await factory.InitializeAsync(seed: false);
-        Guid assignedStaffId, otherStaffId, classId, mathId, termId;
+        Guid assignedStaffId, otherStaffId, classId, mathId, termId, studentId;
         using (var scope = factory.Services.CreateScope())
         {
             var bootstrap = scope.ServiceProvider.GetRequiredService<ISchoolBootstrapService>();
@@ -36,10 +36,12 @@ public sealed class TeacherAssessmentSetupTests
             var math = new Subject(tenantId, "Mathematics", "MATH", "Core");
             var assigned = new StaffMember(tenantId, "T001", "Ada", null, "Teacher", "Female", null, "teacher@example.test", "08000000000", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
             var other = new StaffMember(tenantId, "T002", "Bola", null, "Teacher", "Female", null, "other@example.test", "08000000001", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
-            db.AddRange(session, term, level, classroom, math, assigned, other);
+            var student = new Student(tenantId, "E2E001", "Fictional", null, "Learner", new DateOnly(2010, 1, 1), "Female", new DateOnly(2025, 1, 1), null, null);
+            db.AddRange(session, term, level, classroom, math, assigned, other, student);
             db.TeachingAssignments.Add(new TeachingAssignment(tenantId, assigned.Id, session.Id, classroom.Id, math.Id));
+            db.StudentEnrollments.Add(new StudentEnrollment(tenantId, student.Id, session.Id, level.Id, classroom.Id, new DateOnly(2025, 1, 1), true));
             await db.SaveChangesAsync();
-            assignedStaffId = assigned.Id; otherStaffId = other.Id; classId = classroom.Id; mathId = math.Id; termId = term.Id;
+            assignedStaffId = assigned.Id; otherStaffId = other.Id; classId = classroom.Id; mathId = math.Id; termId = term.Id; studentId = student.Id;
         }
 
         var admin = await LoginAsync(client, "admin@example.test", "Local-admin-password-123");
@@ -51,6 +53,19 @@ public sealed class TeacherAssessmentSetupTests
         Assert.Contains(setup.RootElement.GetProperty("classes").EnumerateArray(), item => item.GetProperty("id").GetGuid() == classId);
         Assert.Contains(setup.RootElement.GetProperty("assignments").EnumerateArray(), item => item.GetProperty("classGroupId").GetGuid() == classId && item.GetProperty("subjectId").GetGuid() == mathId);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/assessments?academicTermId={termId}&classGroupId={classId}&subjectId={mathId}")).StatusCode);
+
+        var created = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = classId, subjectId = mathId, type = "Test", title = "Fictional persistence check", maximumScore = 20m, weightPercentage = 20m });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using var createdJson = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var assessmentId = createdJson.RootElement.GetProperty("id").GetGuid();
+        var saved = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { scores = new[] { new { studentId, rawScore = 17m } } });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        using var savedJson = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
+        Assert.Equal(17m, savedJson.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal());
+        using var reopenedAssessments = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments?academicTermId={termId}&classGroupId={classId}&subjectId={mathId}"));
+        Assert.Contains(reopenedAssessments.RootElement.EnumerateArray(), item => item.GetProperty("id").GetGuid() == assessmentId && item.GetProperty("title").GetString() == "Fictional persistence check");
+        using var reopenedScores = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
+        Assert.Equal(17m, reopenedScores.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal());
 
         var otherTeacher = await LoginAsync(client, "other@example.test", "Local-teacher-password-123");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", otherTeacher);
