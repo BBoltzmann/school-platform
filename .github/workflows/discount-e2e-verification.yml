@@ -104,6 +104,8 @@ jobs:
       - name: Seed fictional records and verify authenticated preview through the Next.js route
         shell: bash
         run: |
+          set -o pipefail
+          (
           set -euo pipefail
 
           wait_api() {
@@ -258,3 +260,17 @@ jobs:
 
           echo "E2E VERIFIED: authenticated preview for student $STUDENT_ID returned the selected student and the fictional amount, and no billing state was written."
           echo "::notice title=Authenticated preview through Next.js route to the running ASP.NET API::preview verified (student $STUDENT_ID, 1 student, 20000 per-student/total); no billing writes; unauthenticated preview 401"
+          ) 2>&1 | tee /tmp/e2e-step.log
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Surface E2E failure (annotation)
+        if: failure()
+        shell: bash
+        run: |
+          tail -c 3000 /tmp/e2e-step.log 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g' > /tmp/e2e-tail.txt || true
+          echo "::error title=Seed/verify step output tail::$(cat /tmp/e2e-tail.txt | head -c 2800)"
+          tail -c 2000 /tmp/api.log 2>/dev/null | tr '\n' ' ' > /tmp/api-tail.txt || true
+          echo "::error title=API log tail::$(cat /tmp/api-tail.txt | head -c 1900)"
+          tail -c 1800 /tmp/web.log 2>/dev/null | tr '\n' ' ' > /tmp/web-tail.txt || true
+          echo "::error title=Web log tail::$(cat /tmp/web-tail.txt | head -c 1700)"
+          exit 0
