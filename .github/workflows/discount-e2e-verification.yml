@@ -66,6 +66,7 @@ jobs:
       - name: Apply EF migrations to the disposable database (env-provided credentials)
         shell: bash
         run: |
+          dotnet restore backend/SchoolPlatform.sln
           dotnet tool restore
           ConnectionStrings__DefaultConnection="$SCHOOL_PLATFORM_E2E_CONNECTION" \
           Jwt__Key="$E2E_JWT_KEY" Jwt__Issuer="$E2E_JWT_ISSUER" Jwt__Audience="$E2E_JWT_AUDIENCE" \
