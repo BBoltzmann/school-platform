@@ -154,6 +154,7 @@ public sealed class PostgresTimetableTests
             var excluded = table switch
             {
                 "class_subjects" => "ARRAY['IsActive']",
+                "academic_terms" => "ARRAY['FirstHalfWeight','SecondHalfWeight','FinalExamWeight','FirstHalfDueDate','MidtermBreakStartDate','ResumeDate','MidtermReportDueDate','SecondHalfDueDate','FinalExamDueDate','FinalReportDueDate']",
                 "generated_timetables" => "ARRAY['VersionNumber','IsActive','ActivatedAtUtc','SupersededAtUtc']",
                 "generated_timetable_entries" => "ARRAY['ParallelSubjectGroupId','ParallelOccurrenceId']",
                 _ => "ARRAY[]::text[]"

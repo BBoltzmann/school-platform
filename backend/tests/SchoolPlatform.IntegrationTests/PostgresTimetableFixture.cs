@@ -37,7 +37,9 @@ internal sealed class PostgresTimetableFixture : IAsyncDisposable, ITenantContex
         "20260924173234_AddClassSubjectActiveState",
         "20261004184725_AddPlatformRoleAssignments",
         "20261004202940_AddTenantProfiles",
-        "20261005114119_AddSharedFinanceEnhancements"
+        "20261005114119_AddSharedFinanceEnhancements",
+        "20261030080000_AddTermAssessmentSchedule",
+        "20261030120000_AddStudentReportCorrections"
     ];
     private readonly string databaseName = "school_timetable_test_" + Guid.NewGuid().ToString("N");
     private readonly string adminConnection;
@@ -84,10 +86,16 @@ internal sealed class PostgresTimetableFixture : IAsyncDisposable, ITenantContex
         await db.GetService<IMigrator>().MigrateAsync(baseline ? Baseline : null);
         // The migration-preservation fixture intentionally starts before the
         // feature migrations, while the test assembly uses the current model
-        // to seed data. Add the approved column only for seeding, then remove
-        // it so the real migration is exercised below.
+        // to seed data. Add the approved columns only for seeding, then remove
+        // them so the real migrations are exercised below.
         if (baseline)
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE class_subjects ADD COLUMN \"IsActive\" boolean NOT NULL DEFAULT TRUE;");
+            foreach (var column in new[] { "FirstHalfWeight", "SecondHalfWeight", "FinalExamWeight" })
+                await db.Database.ExecuteSqlRawAsync($"ALTER TABLE academic_terms ADD COLUMN \"{column}\" numeric(5,2) NOT NULL DEFAULT 0.00;");
+            foreach (var column in new[] { "FirstHalfDueDate", "MidtermBreakStartDate", "ResumeDate", "MidtermReportDueDate", "SecondHalfDueDate", "FinalExamDueDate", "FinalReportDueDate" })
+                await db.Database.ExecuteSqlRawAsync($"ALTER TABLE academic_terms ADD COLUMN \"{column}\" date;");
+        }
         var tenant = new Tenant("Timetable fixture", TenantSlug);
         TenantId = tenant.Id;
         var campus = new Campus(TenantId, "Fixture campus");
@@ -130,7 +138,11 @@ internal sealed class PostgresTimetableFixture : IAsyncDisposable, ITenantContex
         }
         await db.SaveChangesAsync();
         if (baseline)
+        {
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE class_subjects DROP COLUMN \"IsActive\";");
+            foreach (var column in new[] { "FirstHalfWeight", "SecondHalfWeight", "FinalExamWeight", "FirstHalfDueDate", "MidtermBreakStartDate", "ResumeDate", "MidtermReportDueDate", "SecondHalfDueDate", "FinalExamDueDate", "FinalReportDueDate" })
+                await db.Database.ExecuteSqlRawAsync($"ALTER TABLE academic_terms DROP COLUMN \"{column}\";");
+        }
     }
 
     public TimetableGenerationService Service(SchoolPlatformDbContext db) =>
