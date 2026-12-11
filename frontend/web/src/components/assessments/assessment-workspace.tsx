@@ -41,10 +41,12 @@ const ASSESSMENT_TYPES = [
 export function AssessmentWorkspace({
   setup,
   allowedPairs,
+  initialSelection,
   allowDelete = true,
 }: {
   setup: AssessmentSetup;
   allowedPairs?: ReadonlyArray<{ classGroupId: string; subjectId: string }>;
+  initialSelection?: { classGroupId: string; subjectId: string };
   allowDelete?: boolean;
 }) {
   const [
@@ -58,14 +60,14 @@ export function AssessmentWorkspace({
     classGroupId,
     setClassGroupId,
   ] = useState(
-    setup.classes[0]?.id ?? ""
+    initialSelection?.classGroupId ?? setup.classes[0]?.id ?? ""
   );
 
   const [
     subjectId,
     setSubjectId,
   ] = useState(
-    (allowedPairs
+    initialSelection?.subjectId ?? (allowedPairs
       ? allowedPairs.find((pair) => pair.classGroupId === setup.classes[0]?.id)?.subjectId
       : setup.subjects[0]?.id) ?? ""
   );

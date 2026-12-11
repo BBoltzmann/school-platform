@@ -1,0 +1,280 @@
+name: Staff portal verification
+
+on:
+  push:
+    branches:
+      - arena/3f0adfdc-school-platform
+    paths:
+      - .github/workflows/staff-portal-verification.yml
+      - backend/src/SchoolPlatform.Api/Endpoints/AssessmentSetupEndpoints.cs
+      - backend/src/SchoolPlatform.Infrastructure/Teacher/TeacherPortalService.cs
+      - backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs
+      - frontend/web/package.json
+      - frontend/web/package-lock.json
+      - frontend/web/src/app/app/[tenantSlug]/(portal)/teacher/[section]/page.tsx
+      - frontend/web/src/components/assessments/assessment-workspace.tsx
+      - frontend/web/src/components/teacher/**
+      - frontend/web/src/lib/teacher-assessment-selection.ts
+      - frontend/web/src/types/teacher.ts
+      - frontend/web/tests/teacher-*.mjs
+      - frontend/web/e2e/**
+      - frontend/web/playwright.config.ts
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend/web
+        run: npm ci
+      - name: Production frontend build
+        working-directory: frontend/web
+        run: npm run build
+      - name: Focused staff workflow tests
+        working-directory: frontend/web
+        run: |
+          set -o pipefail
+          node --test \
+            tests/teacher-dashboard-sections.mjs \
+            tests/teacher-grade-selection.mjs \
+            tests/teacher-gradebook-roster.mjs \
+            tests/teacher-student-picker.mjs \
+            tests/teacher-class-timetable.mjs \
+            tests/teacher-assessment-eligibility.mjs 2>&1 | tee /tmp/teacher-frontend-tests.log
+      - name: Publish frontend test counts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('/tmp/teacher-frontend-tests.log').read_text() if Path('/tmp/teacher-frontend-tests.log').exists() else 'No test log produced.'
+          summary = ' / '.join(text.splitlines()[-12:])
+          print('::notice title=Focused frontend test summary::' + summary.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          with open(__import__('os').environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('### Focused frontend test output: ' + summary + '\n')
+          PY
+
+  assessment-api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: school_auth_test
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U school_auth_test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=school_auth_test;Password=local-test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Verify SDK
+        run: dotnet --version
+      - name: Run fictional-data assessment integration tests
+        id: integration
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          dotnet test backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj \
+            --filter FullyQualifiedName~TeacherAssessmentSetupTests \
+            --logger "trx;LogFileName=teacher-assessment.trx" \
+            --results-directory TestResults 2>&1 | tee /tmp/teacher-assessment.log
+      - name: Publish assessment test diagnostics and counts
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.integration.outcome }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          log = Path('/tmp/teacher-assessment.log').read_text() if Path('/tmp/teacher-assessment.log').exists() else 'No dotnet test log produced.'
+          results = glob.glob('TestResults/*.trx')
+          counters = None
+          if results:
+              root = ET.parse(results[0]).getroot()
+              element = next((item for item in root.iter() if item.tag.endswith('Counters')), None)
+              counters = element.attrib if element is not None else None
+          selected = [line for line in log.splitlines() if any(token in line.lower() for token in ('error', 'failed', 'exception', 'passed', 'skipped', 'total', 'test run'))]
+          details = ' | '.join(selected[-24:] or log.splitlines()[-12:])
+          if results:
+              root = ET.parse(results[0]).getroot()
+              test_results = [item for item in root.iter() if item.tag.endswith('UnitTestResult')]
+              details += ' | TRX tests=' + str([(item.attrib.get('testName'), item.attrib.get('outcome')) for item in test_results])
+              for item in root.iter():
+                  if item.tag.endswith('Message') or item.tag.endswith('StackTrace'):
+                      details += ' | ' + (item.text or '').replace('\\n', ' ')
+          if counters:
+              details = 'TRX counters=' + str(counters) + ' | ' + details
+          details = ('integration step outcome=' + os.environ['TEST_OUTCOME'] + ' | ' + details)
+          escaped = details.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::notice title=Assessment integration diagnostics::' + escaped[-6000:])
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### Assessment integration diagnostics\n\n' + details + '\n')
+          PY
+      - name: Require both focused tests to execute and pass
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.integration.outcome }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          assert os.environ['TEST_OUTCOME'] == 'success', 'dotnet test step did not succeed'
+          files = glob.glob('TestResults/*.trx')
+          assert files, 'No TRX result found'
+          root = ET.parse(files[0]).getroot()
+          counters = next(e for e in root.iter() if e.tag.endswith('Counters'))
+          values = {k: int(v) for k, v in counters.attrib.items()}
+          assert values.get('total') == 2, values
+          assert values.get('passed') == 2, values
+          assert values.get('notExecuted', 0) == 0, values
+          assert values.get('failed', 0) == 0, values
+          print('Focused test counters:', values)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: teacher-assessment-test-results
+          path: TestResults/*.trx
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: e2e_user
+          POSTGRES_PASSWORD: e2e_disposable_only
+          POSTGRES_DB: school_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U e2e_user -d school_e2e"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=school_e2e;Username=e2e_user;Password=e2e_disposable_only
+      Jwt__Key: isolated-e2e-only-signing-key-with-128-bits-of-fictional-randomness
+      Jwt__Issuer: SchoolPlatform.Api
+      Jwt__Audience: SchoolPlatform.Web
+      TEACHER_INVITE_BASE_URL: http://127.0.0.1:3000
+      SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
+      E2E_API_URL: http://127.0.0.1:5221
+      E2E_BASE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Apply migrations to disposable PostgreSQL
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+        run: |
+          set -o pipefail
+          dotnet restore backend/SchoolPlatform.sln 2>&1 | tee /tmp/e2e-restore.log
+          dotnet tool restore 2>&1 | tee /tmp/e2e-tool.log
+          set +e
+          dotnet ef database update --verbose --connection "$ConnectionStrings__DefaultConnection" --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api 2>&1 | tee /tmp/e2e-migration.log
+          result=${PIPESTATUS[0]}
+          set -e
+          tail -n 60 /tmp/e2e-migration.log >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            echo "::error title=Disposable PostgreSQL migration failed::$(tail -n 10 /tmp/e2e-migration.log | tr '\\n' ' ')"
+          fi
+          exit "$result"
+      - name: Start isolated API
+        run: |
+          ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://0.0.0.0:5221 dotnet run --project backend/src/SchoolPlatform.Api --no-build > /tmp/e2e-api.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5221/health >/dev/null 2>&1; then exit 0; fi
+            if curl -sS http://127.0.0.1:5221/api/tenant/context >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/e2e-api.log
+          exit 1
+      - name: Seed fictional staff and classes through development APIs
+        run: |
+          set +e
+          bash frontend/web/e2e/seed-fixture.sh 2>&1 | tee /tmp/e2e-seed.log
+          result=${PIPESTATUS[0]}
+          tail -n 30 /tmp/e2e-seed.log >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            echo "::error title=Fictional fixture seeding failed::$(tail -n 8 /tmp/e2e-seed.log | tr '\\n' ' ')"
+          fi
+          exit "$result"
+      - name: Install frontend dependencies and Chromium
+        working-directory: frontend/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Start Next.js frontend
+        working-directory: frontend/web
+        run: |
+          npm run dev -- --hostname 0.0.0.0 > /tmp/e2e-web.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/e2e-web.log
+          exit 1
+      - name: Signed-in staff portal browser walkthrough
+        working-directory: frontend/web
+        run: |
+          set +e
+          npm run test:e2e 2>&1 | tee /tmp/e2e-playwright.log
+          result=${PIPESTATUS[0]}
+          tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"
+          exit "$result"
+      - name: Publish browser run details
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          log = Path('/tmp/e2e-playwright.log')
+          if not log.exists():
+              print('::warning::Playwright did not produce a log; inspect the preceding startup step.')
+              raise SystemExit(0)
+          text = log.read_text(errors='replace')
+          lines = text.splitlines()
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
+          escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
+          print('::error title=Playwright browser diagnostics::' + escaped)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### Playwright browser diagnostics' + chr(10) + chr(10) + '```text' + chr(10) + excerpt + chr(10) + '```' + chr(10))
+          PY
+      - name: Upload browser report and service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-portal-playwright-report
+          path: |
+            frontend/web/playwright-report
+            /tmp/e2e-api.log
+            /tmp/e2e-web.log
+            /tmp/e2e-migration.log
+            /tmp/e2e-seed.log
+            /tmp/e2e-playwright.log
+          if-no-files-found: ignore
