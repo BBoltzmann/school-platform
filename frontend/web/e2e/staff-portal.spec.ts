@@ -1,8 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 type Fixture = { tenant: string; password: string; eligible: string; ineligible: string; past: string; class1: string; class2: string; pastClass: string; subject: string; term: string };
-const fixture = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url), "utf8")) as Fixture;
+const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e", "fixture.json"), "utf8")) as Fixture;
 const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
 async function signIn(page: import("@playwright/test").Page, email: string) {
