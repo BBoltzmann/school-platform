@@ -79,7 +79,9 @@ jobs:
             Jwt__Key="$E2E_JWT_KEY" Jwt__Issuer="$E2E_JWT_ISSUER" Jwt__Audience="$E2E_JWT_AUDIENCE" \
             dotnet ef database update \
               --project backend/src/SchoolPlatform.Infrastructure \
-              --startup-project backend/src/SchoolPlatform.Api
+              --startup-project backend/src/SchoolPlatform.Api \
+              --environment Production \
+              --connection "$SCHOOL_PLATFORM_E2E_CONNECTION"
           ) 2>&1 | tee /tmp/ef-step.log
           test ${PIPESTATUS[0]} -eq 0
 
