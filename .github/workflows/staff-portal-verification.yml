@@ -239,7 +239,13 @@ jobs:
           exit 1
       - name: Signed-in staff portal browser walkthrough
         working-directory: frontend/web
-        run: npm run test:e2e
+        run: |
+          set +e
+          npm run test:e2e 2>&1 | tee /tmp/e2e-playwright.log
+          result=${PIPESTATUS[0]}
+          tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"
+          exit "$result"
       - name: Upload browser report and service logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -251,4 +257,5 @@ jobs:
             /tmp/e2e-web.log
             /tmp/e2e-migration.log
             /tmp/e2e-seed.log
+            /tmp/e2e-playwright.log
           if-no-files-found: ignore
