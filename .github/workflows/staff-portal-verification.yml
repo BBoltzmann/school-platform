@@ -17,6 +17,8 @@ on:
       - frontend/web/src/lib/teacher-assessment-selection.ts
       - frontend/web/src/types/teacher.ts
       - frontend/web/tests/teacher-*.mjs
+      - frontend/web/e2e/**
+      - frontend/web/playwright.config.ts
 
 permissions:
   contents: read
@@ -150,3 +152,80 @@ jobs:
         with:
           name: teacher-assessment-test-results
           path: TestResults/*.trx
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: e2e_user
+          POSTGRES_PASSWORD: e2e_disposable_only
+          POSTGRES_DB: school_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U e2e_user -d school_e2e"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=school_e2e;Username=e2e_user;Password=e2e_disposable_only
+      Jwt__Key: isolated-e2e-only-signing-key-with-128-bits-of-fictional-randomness
+      Jwt__Issuer: SchoolPlatform.Api
+      Jwt__Audience: SchoolPlatform.Web
+      SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
+      E2E_API_URL: http://127.0.0.1:5221
+      E2E_BASE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Apply migrations to disposable PostgreSQL
+        run: |
+          dotnet tool restore
+          dotnet ef database update --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api
+      - name: Start isolated API
+        run: |
+          ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://0.0.0.0:5221 dotnet run --project backend/src/SchoolPlatform.Api --no-build > /tmp/e2e-api.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5221/health >/dev/null 2>&1; then exit 0; fi
+            if curl -sS http://127.0.0.1:5221/api/tenant/context >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/e2e-api.log
+          exit 1
+      - name: Seed fictional staff and classes through development APIs
+        run: bash frontend/web/e2e/seed-fixture.sh
+      - name: Install frontend dependencies and Chromium
+        working-directory: frontend/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Start Next.js frontend
+        working-directory: frontend/web
+        run: |
+          npm run dev -- --hostname 0.0.0.0 > /tmp/e2e-web.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/e2e-web.log
+          exit 1
+      - name: Signed-in staff portal browser walkthrough
+        working-directory: frontend/web
+        run: npm run test:e2e
+      - name: Upload browser report and service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-portal-playwright-report
+          path: |
+            frontend/web/playwright-report
+            /tmp/e2e-api.log
+            /tmp/e2e-web.log
+          if-no-files-found: ignore
