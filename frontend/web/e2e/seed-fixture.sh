@@ -6,12 +6,19 @@ ADMIN_PASSWORD=Fictional-admin-pass-123
 TEACHER_PASSWORD=Fictional-teacher-pass-123
 
 post() {
-  local path=$1 body=$2 token=${3:-}
+  local path=$1 body=$2 token=${3:-} response code payload
   if [[ -n "$token" ]]; then
-    curl --fail-with-body -sS "$API$path" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" -d "$body"
+    response=$(curl -sS -w '\n%{http_code}' "$API$path" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" -d "$body")
   else
-    curl --fail-with-body -sS "$API$path" -H 'Content-Type: application/json' -d "$body"
+    response=$(curl -sS -w '\n%{http_code}' "$API$path" -H 'Content-Type: application/json' -d "$body")
   fi
+  code=${response##*$'\n'}
+  payload=${response%$'\n'*}
+  if (( code < 200 || code >= 300 )); then
+    echo "POST $path returned HTTP $code: $payload" >&2
+    return 1
+  fi
+  printf '%s' "$payload"
 }
 get() { curl --fail-with-body -sS "$API$1" -H "Authorization: Bearer $2"; }
 
