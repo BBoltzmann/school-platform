@@ -1,0 +1,94 @@
+name: Staff portal verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_feature_branch:
+        description: Confirm this is the isolated staff-portal feature branch
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    if: inputs.confirm_feature_branch == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend/web
+        run: npm ci
+      - name: Production frontend build
+        working-directory: frontend/web
+        run: npm run build
+      - name: Focused staff workflow tests
+        working-directory: frontend/web
+        run: >-
+          node --test
+          tests/teacher-dashboard-sections.mjs
+          tests/teacher-grade-selection.mjs
+          tests/teacher-gradebook-roster.mjs
+          tests/teacher-student-picker.mjs
+          tests/teacher-class-timetable.mjs
+          tests/teacher-assessment-eligibility.mjs
+
+  assessment-api:
+    if: inputs.confirm_feature_branch == true
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: school_auth_test
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U school_auth_test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=school_auth_test;Password=local-test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Verify SDK
+        run: dotnet --version
+      - name: Run fictional-data assessment integration tests
+        run: >-
+          dotnet test backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj
+          --filter FullyQualifiedName~TeacherAssessmentSetupTests
+          --logger "trx;LogFileName=teacher-assessment.trx"
+          --results-directory TestResults
+      - name: Require both focused tests to execute and pass
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob('TestResults/*.trx')
+          assert files, 'No TRX result found'
+          root = ET.parse(files[0]).getroot()
+          counters = next(e for e in root.iter() if e.tag.endswith('Counters'))
+          values = {k: int(v) for k, v in counters.attrib.items()}
+          assert values.get('total') == 2, values
+          assert values.get('passed') == 2, values
+          assert values.get('notExecuted', 0) == 0, values
+          assert values.get('failed', 0) == 0, values
+          print('Focused test counters:', values)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: teacher-assessment-test-results
+          path: TestResults/*.trx
