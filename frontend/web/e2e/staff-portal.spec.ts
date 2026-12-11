@@ -13,7 +13,7 @@ async function signIn(page: import("@playwright/test").Page, email: string) {
   await page.getByRole("button", { name: /sign in/i }).click();
   await page.waitForTimeout(750);
   if (!page.url().includes(`/app/${fixture.tenant}/`)) {
-    throw new Error(`Sign-in did not reach the teacher app. Page says: ${(await page.locator("body").innerText()).slice(0, 600)}`);
+    throw new Error(`Sign-in did not reach the teacher app. URL=${page.url()} body=${JSON.stringify((await page.locator("body").innerText()).slice(0, 600))} html=${(await page.locator("body").innerHTML()).slice(0, 1200)}`);
   }
   await expect(page).toHaveURL(new RegExp(`/app/${fixture.tenant}/`));
 }
