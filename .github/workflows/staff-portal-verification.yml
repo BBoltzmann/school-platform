@@ -108,7 +108,15 @@ jobs:
               root = ET.parse(results[0]).getroot()
               element = next((item for item in root.iter() if item.tag.endswith('Counters')), None)
               counters = element.attrib if element is not None else None
-          details = ' | '.join(log.splitlines()[-45:])
+          selected = [line for line in log.splitlines() if any(token in line.lower() for token in ('error', 'failed', 'exception', 'passed', 'skipped', 'total', 'test run'))]
+          details = ' | '.join(selected[-24:] or log.splitlines()[-12:])
+          if results:
+              root = ET.parse(results[0]).getroot()
+              test_results = [item for item in root.iter() if item.tag.endswith('UnitTestResult')]
+              details += ' | TRX tests=' + str([(item.attrib.get('testName'), item.attrib.get('outcome')) for item in test_results])
+              for item in root.iter():
+                  if item.tag.endswith('Message') or item.tag.endswith('StackTrace'):
+                      details += ' | ' + (item.text or '').replace('\\n', ' ')
           if counters:
               details = 'TRX counters=' + str(counters) + ' | ' + details
           details = ('integration step outcome=' + os.environ['TEST_OUTCOME'] + ' | ' + details)
