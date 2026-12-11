@@ -63,6 +63,11 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/web/package-lock.json
 
+      - name: Probe disposable database reachability
+        shell: bash
+        run: |
+          echo "::notice title=DB reachability probe::$(PGPASSWORD=schoolplatform-ci-password psql -h 127.0.0.1 -p 5433 -U schoolplatform -d e2e_preview_test -tAc 'SELECT current_user AS user, current_database() AS db, (SELECT count(*) FROM information_schema.tables WHERE table_schema = '"'"'public'"'"') AS tables;' 2>&1)"
+
       - name: Apply EF migrations to the disposable database (env-provided credentials)
         shell: bash
         run: |
