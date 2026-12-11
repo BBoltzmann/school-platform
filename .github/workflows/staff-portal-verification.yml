@@ -172,6 +172,7 @@ jobs:
       Jwt__Key: isolated-e2e-only-signing-key-with-128-bits-of-fictional-randomness
       Jwt__Issuer: SchoolPlatform.Api
       Jwt__Audience: SchoolPlatform.Web
+      TEACHER_INVITE_BASE_URL: http://127.0.0.1:3000
       SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
       E2E_API_URL: http://127.0.0.1:5221
       E2E_BASE_URL: http://127.0.0.1:3000
