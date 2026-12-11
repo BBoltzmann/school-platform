@@ -186,12 +186,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Apply migrations to disposable PostgreSQL
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
         run: |
           set -o pipefail
           dotnet restore backend/SchoolPlatform.sln 2>&1 | tee /tmp/e2e-restore.log
           dotnet tool restore 2>&1 | tee /tmp/e2e-tool.log
           set +e
-          dotnet ef database update --verbose --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api 2>&1 | tee /tmp/e2e-migration.log
+          dotnet ef database update --verbose --connection "$ConnectionStrings__DefaultConnection" --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api 2>&1 | tee /tmp/e2e-migration.log
           result=${PIPESTATUS[0]}
           set -e
           tail -n 60 /tmp/e2e-migration.log >> "$GITHUB_STEP_SUMMARY"
@@ -238,4 +240,5 @@ jobs:
             frontend/web/playwright-report
             /tmp/e2e-api.log
             /tmp/e2e-web.log
+            /tmp/e2e-migration.log
           if-no-files-found: ignore
