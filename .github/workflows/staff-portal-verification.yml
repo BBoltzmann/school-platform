@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/staff-portal-verification.yml
       - backend/src/SchoolPlatform.Api/Endpoints/AssessmentSetupEndpoints.cs
+      - backend/src/SchoolPlatform.Infrastructure/Teacher/TeacherPortalService.cs
       - backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs
       - frontend/web/package.json
       - frontend/web/package-lock.json
