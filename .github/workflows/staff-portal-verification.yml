@@ -212,7 +212,15 @@ jobs:
           cat /tmp/e2e-api.log
           exit 1
       - name: Seed fictional staff and classes through development APIs
-        run: bash frontend/web/e2e/seed-fixture.sh
+        run: |
+          set +e
+          bash frontend/web/e2e/seed-fixture.sh 2>&1 | tee /tmp/e2e-seed.log
+          result=${PIPESTATUS[0]}
+          tail -n 30 /tmp/e2e-seed.log >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            echo "::error title=Fictional fixture seeding failed::$(tail -n 8 /tmp/e2e-seed.log | tr '\\n' ' ')"
+          fi
+          exit "$result"
       - name: Install frontend dependencies and Chromium
         working-directory: frontend/web
         run: |
@@ -241,4 +249,5 @@ jobs:
             /tmp/e2e-api.log
             /tmp/e2e-web.log
             /tmp/e2e-migration.log
+            /tmp/e2e-seed.log
           if-no-files-found: ignore
