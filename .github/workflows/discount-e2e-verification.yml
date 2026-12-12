@@ -41,7 +41,7 @@ jobs:
       E2E_ADMIN_FIRST: "Ada"
       E2E_ADMIN_LAST: "Lovelace"
       E2E_ADMIN_PASSWORD: "Fictional-e2e-password-123"
-      E2E_SESSION_NAME: "2099/2030"
+      E2E_SESSION_NAME: "E2E 2029/2030"
       E2E_TERM_NAME: "First Term"
       E2E_LEVEL_NAME: "E2E Year 1"
       E2E_LEVEL_CATEGORY: "Primary"
@@ -185,14 +185,14 @@ jobs:
               });' "$1"
           }
 
-          SESSION_RESPONSE=$(post_json /api/academics/sessions "{\"name\":\"$E2E_SESSION_NAME\",\"startDate\":\"2099-09-01\",\"endDate\":\"2030-07-01\",\"isCurrent\":true}")
+          SESSION_RESPONSE=$(post_json /api/academics/sessions "{\"name\":\"$E2E_SESSION_NAME\",\"startDate\":\"2029-09-01\",\"endDate\":\"2030-07-01\",\"isCurrent\":true}")
           SESSION_CODE=$(tail -n 1 <<< "$SESSION_RESPONSE" | sed 's/__HTTP__//')
           SESSION_JSON=$(head -n -1 <<< "$SESSION_RESPONSE")
           echo "session HTTP $SESSION_CODE: $SESSION_JSON"
           [ "$SESSION_CODE" -lt 400 ] || { echo "session creation failed"; exit 1; }
           SESSION_ID=$(printf '%s' "$SESSION_JSON" | field id)
 
-          TERM_RESPONSE=$(post_json /api/academics/terms "{\"academicSessionId\":\"$SESSION_ID\",\"name\":\"$E2E_TERM_NAME\",\"startDate\":\"2099-09-01\",\"endDate\":\"2099-12-20\",\"sortOrder\":1}")
+          TERM_RESPONSE=$(post_json /api/academics/terms "{\"academicSessionId\":\"$SESSION_ID\",\"name\":\"$E2E_TERM_NAME\",\"startDate\":\"2029-09-01\",\"endDate\":\"2029-12-20\",\"sortOrder\":1}")
           TERM_CODE=$(tail -n 1 <<< "$TERM_RESPONSE" | sed 's/__HTTP__//')
           TERM_JSON=$(head -n -1 <<< "$TERM_RESPONSE")
           echo "term HTTP $TERM_CODE: $TERM_JSON"
