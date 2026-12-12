@@ -76,12 +76,6 @@ public static class AssessmentSetupEndpoints
                               assignment.IsActive &&
                               assignment.ClassGroup.IsActive &&
                               assignment.ClassGroup.AcademicLevel.IsActive &&
-                              (!assignment.ClassGroup.UsesCustomSubjectOffering ||
-                               database.ClassSubjects.Any(offering =>
-                                   offering.TenantId == tenantId &&
-                                   offering.ClassGroupId == assignment.ClassGroupId &&
-                                   offering.SubjectId == assignment.SubjectId &&
-                                   offering.IsActive)) &&
                               assignment.Subject.IsActive
                         select new { assignment.ClassGroupId, assignment.SubjectId }
                     ).Distinct().ToListAsync(cancellationToken))
@@ -154,8 +148,10 @@ public static class AssessmentSetupEndpoints
                     .ToArray();
                 var visiblePairs = isAdministrator
                     ? offeredPairs
+                    // Match the assessment service's teacher access rule: an active
+                    // current-session assignment grants access, independently of
+                    // the administrator's class-wide offering configuration.
                     : teacherAssignments
-                        .Where(pair => offeredPairs.Any(offered => offered.ClassGroupId == pair.ClassGroupId && offered.SubjectId == pair.SubjectId))
                         .Distinct()
                         .Select(pair => new { pair.ClassGroupId, pair.SubjectId })
                         .ToArray();
