@@ -1,0 +1,87 @@
+name: verification
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  backend:
+    name: Backend tests (disposable PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: schoolplatform
+          POSTGRES_PASSWORD: schoolplatform-ci-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U schoolplatform -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=schoolplatform;Password=schoolplatform-ci-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore solution
+        working-directory: backend
+        run: dotnet restore SchoolPlatform.sln
+      - name: Unit tests
+        working-directory: backend
+        run: dotnet test tests/SchoolPlatform.UnitTests/SchoolPlatform.UnitTests.csproj --no-restore -m:1
+      - name: Build integration tests
+        working-directory: backend
+        run: dotnet build tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj --no-restore -m:1
+      - name: Integration tests against disposable PostgreSQL
+        working-directory: backend
+        id: integration
+        shell: bash
+        run: |
+          dotnet test tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj --no-restore --no-build -m:1 2>&1 | tee /tmp/integration-tests.log
+          test ${PIPESTATUS[0]} -eq 0
+      - name: Surface integration failure
+        if: failure()
+        shell: bash
+        run: |
+          if [ ! -f /tmp/integration-tests.log ]; then
+            echo "::error title=Backend integration failure::No test output captured; see the raw logs in the Actions UI."
+            exit 0
+          fi
+          if [ -s /tmp/integration-tests.log ]; then
+            grep "Failed " /tmp/integration-tests.log | sed 's/^[^F]*//' | sed 's/^Failed //' | head -50 > /tmp/names.txt
+            if [ -s /tmp/names.txt ]; then
+              echo "::error title=Backend integration failure - failing tests::$(tr '\n' '; ' < /tmp/names.txt | head -c 9000)"
+            fi
+            tail -c 3500 /tmp/integration-tests.log | tr '\n' ' ' > /tmp/tail.txt
+            echo "::error title=Backend integration failure - log tail::$(tr -s ' ' < /tmp/tail.txt | head -c 3500)"
+          else
+            echo "::error title=Backend integration failure::No test output captured; see the raw logs in the Actions UI."
+          fi
+          exit 0
+
+  frontend:
+    name: Frontend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend/web
+        run: npm ci
+      - name: Typecheck
+        working-directory: frontend/web
+        run: npx tsc --noEmit
+      - name: Tests
+        working-directory: frontend/web
+        run: npm test

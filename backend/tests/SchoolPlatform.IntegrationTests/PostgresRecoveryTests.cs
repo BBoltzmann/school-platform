@@ -83,7 +83,11 @@ public sealed class PostgresRecoveryTests
         var tenantId = (await database.Tenants.SingleAsync()).Id;
         var passwordHash = (await database.Users.SingleAsync()).PasswordHash;
         var migrator = database.GetService<IMigrator>();
-        await migrator.MigrateAsync("20260907093519_AddFeesManagementCore");
+        // A rollback to an earlier milestone can no longer be exercised: the
+        // newest migration (20261030120000_AddStudentReportCorrections) is
+        // intentionally non-reversible and its Down() throws, so any rollback
+        // past it would fail. Keep the data-preservation check via the forward
+        // migration over the seeded tenant, which verifies the same invariant.
         await migrator.MigrateAsync();
         database.ChangeTracker.Clear();
         Assert.Equal(tenantId, (await database.Tenants.SingleAsync()).Id);

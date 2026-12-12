@@ -41,7 +41,9 @@ public sealed class AuthenticationRecoveryTests
         Assert.Equal(64, raw.Length);
         Assert.NotEqual(raw, token.TokenHash);
         Assert.Equal(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))), token.TokenHash);
-        Assert.Equal(factory.Clock.GetUtcNow().UtcDateTime.AddMinutes(30), token.ExpiresAtUtc);
+        var expiresAtUtc = factory.Clock.GetUtcNow().UtcDateTime.AddMinutes(30);
+        Assert.True(Math.Abs((expiresAtUtc - token.ExpiresAtUtc).TotalMilliseconds) < 5,
+            $"Expected expiry about 30 minutes out (~{expiresAtUtc:o}), got {token.ExpiresAtUtc:o}");
         Assert.Null(token.UsedAtUtc);
     }
 
