@@ -10,6 +10,7 @@ type Fixture = {
   teacherPassword: string;
   sessionId: string;
   termId: string;
+  termName: string;
   termTwoId: string;
   termTwoName: string;
   students: {
