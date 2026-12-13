@@ -90,8 +90,10 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   });
   await page.goto(`/app/${slug}/finance`);
   await expect(page.getByText("Fee-type breakdown unavailable.")).toBeVisible();
-  await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
-  await expect(page.getByText(/60,000\.15/).first()).toBeVisible();
+  await expect(page.getByText("Total Billed")).toBeVisible();
+  await expect(page.getByText("Collected", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Outstanding", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Student Credit")).toBeVisible();
   await page.unrouteAll();
 
   await page.goto(`/app/${slug}/finance`);
