@@ -32,6 +32,11 @@ test("collections panel carries accessible charts and an exact-amounts table", (
   assert.match(panel, /Collected/);
   assert.match(panel, /Outstanding/);
   assert.match(panel, /Collection rate/);
+  assert.match(panel, /Pre-adjustment outstanding/);
+  assert.match(panel, /overall outstanding total is the sum of positive student-account balances/);
+  assert.match(panel, /totalCollectedSum \/ totalBilled/);
+  assert.match(panel, /formatCurrencyShared\(totalOutstanding\)/);
+  assert.match(panel, /formatCurrencyShared\(totalCollectedSum\)/);
   assert.match(panel, /<caption className="sr-only"/);
   // naira formatting is shared with the rest of the workspace
   assert.match(panel, /formatCurrencyShared/);

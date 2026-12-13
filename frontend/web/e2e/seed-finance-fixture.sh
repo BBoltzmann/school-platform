@@ -103,7 +103,7 @@ cat > frontend/web/e2e/finance-fixture.json <<JSON
   "foreignSessionId":"$foreign_session_id","foreignTermId":"$foreign_term_id",
   "students":{"ada":{"id":"$ada_id","name":"Ada Lovelace","admissionNumber":"FIN-A-1"},"ayo":{"id":"$ayo_id","name":"Ayo Obi","admissionNumber":"FIN-A-2"}},
   "expected":{
-    "current":{"session":"$session_id","term":"$term_id","billed":260000.25,"cash":230000.10,"allocated":190000.10,"unallocated":40000,"outstanding":60000.15,"collectionRate":73.1,"studentsOwing":1,"fullyPaidStudents":1,"studentAccountCount":2,
+    "current":{"session":"$session_id","term":"$term_id","billed":260000.25,"cash":230000.10,"allocated":190000.10,"unallocated":40000,"outstanding":60000.15,"collectionRate":73.1,"studentsOwing":1,"fullyPaidStudents":1,"studentAccountCount":2,"accounting":{"grossCharges":260000.25,"discounts":15000,"debitAdjustments":5000,"creditAdjustments":3000,"netCharges":247000.25,"allocatedPayments":190000.10,"unallocatedPayments":40000,"preAdjustmentOutstanding":70000.15,"studentCreditSurplus":43000,"portfolioNetPosition":17000.15},
       "tuition":{"billed":220000.25,"allocated":190000.10,"outstanding":30000.15},"sports":{"billed":40000,"allocated":0,"outstanding":40000}},
     "previous":{"session":"$past_session_id","term":"$past_term_id","billed":110000,"cash":60000,"allocated":60000,"unallocated":0,"outstanding":50000,"collectionRate":54.5,"studentsOwing":1,"fullyPaidStudents":1,"studentAccountCount":2,
       "tuition":{"billed":70000,"allocated":20000,"outstanding":50000},"sports":{"billed":40000,"allocated":40000,"outstanding":0}},

@@ -41,12 +41,7 @@ export function FeeCollectionsPanel({
     (sum, item) => sum + item.totalCollected,
     0
   );
-  const totalCashReceived = totalCollectedSum + unallocatedAmount;
-
-  const totalBilledSum = collections.reduce(
-    (sum, item) => sum + item.totalBilled,
-    0
-  );
+  const totalCashReceived = totalCollected;
 
   const totalOutstandingSum = collections.reduce(
     (sum, item) => sum + item.totalOutstanding,
@@ -87,7 +82,7 @@ export function FeeCollectionsPanel({
           </h2>
 
           <p className="mt-1 text-xs text-muted-foreground">
-            Fee-type collections are allocated payments; unallocated cash is shown separately.
+            Fee-type collections are payments allocated to charges. Unallocated cash is shown separately and is not counted as settled fees. Fee-type outstanding is before student-level discounts, adjustments and credits; the overall outstanding total is the sum of positive student-account balances after those effects.
           </p>
         </div>
       </div>
@@ -118,12 +113,8 @@ export function FeeCollectionsPanel({
                 title="Collections by fee type"
                 description={`Donut chart of collected amounts for ${collections.length} fee type${collections.length === 1 ? "" : "s"}.`}
                 slices={donutSlices}
-                centerLabel="Collected"
-                centerValue={formatCurrencyShared(
-                  totalCollected > 0
-                    ? totalCollected
-                    : totalCollectedSum
-                )}
+                centerLabel="Cash received"
+                centerValue={formatCurrencyShared(totalCashReceived)}
               />
 
               <ul className="w-full space-y-1.5" aria-label="Fee type collection shares">
@@ -206,8 +197,7 @@ export function FeeCollectionsPanel({
           <div className="mt-5 overflow-x-auto rounded-lg border">
             <table className="w-full min-w-[640px] text-sm">
               <caption className="sr-only">
-                Collections and outstanding balances by fee type, in
-                naira.
+                Fee-type collections and pre-adjustment outstanding by fee type, in naira. The overall student-account outstanding total is shown after discounts, adjustments and account credits.
               </caption>
 
               <thead className="border-b bg-muted/40 text-left">
@@ -222,7 +212,7 @@ export function FeeCollectionsPanel({
                     Allocated collected
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
-                    Outstanding
+                    Pre-adjustment outstanding
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
                     Collection rate
@@ -260,7 +250,7 @@ export function FeeCollectionsPanel({
                 {Math.abs(accountLevelReconciliation) > 0.0001 && (
                   <tr className="bg-muted/20">
                     <td className="px-4 py-3 text-muted-foreground" colSpan={3}>
-                      Account-level discounts, adjustments and credits (not attributed to a fee type)
+                      Reconciliation: net change from fee-level balances to positive student-account receivables (account credits cannot offset another student’s debt)
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums">
                       {formatCurrencyShared(accountLevelReconciliation)}
@@ -271,30 +261,18 @@ export function FeeCollectionsPanel({
                 <tr className="border-t-2 bg-muted/30 font-semibold">
                   <td className="px-4 py-3">Total</td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatCurrencyShared(
-                      totalBilled > 0 ? totalBilled : totalBilledSum
-                    )}
+                    {formatCurrencyShared(totalBilled)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {formatCurrencyShared(totalCollectedSum)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatCurrencyShared(
-                      totalOutstanding > 0
-                        ? totalOutstanding
-                        : totalOutstandingSum
-                    )}
+                    {formatCurrencyShared(totalOutstanding)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {formatPercentShared(
-                      (totalBilled > 0 ? totalBilled : totalBilledSum) > 0
-                        ? ((totalCollected > 0
-                            ? totalCollected
-                            : totalCollectedSum) /
-                            (totalBilled > 0
-                              ? totalBilled
-                              : totalBilledSum)) *
-                            100
+                      totalBilled > 0
+                        ? (totalCollectedSum / totalBilled) * 100
                         : 0
                     )}
                   </td>

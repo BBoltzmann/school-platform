@@ -14,6 +14,18 @@ type ExpectedOverview = {
   studentsOwing: number;
   fullyPaidStudents: number;
   studentAccountCount: number;
+  accounting?: {
+    grossCharges: number;
+    discounts: number;
+    debitAdjustments: number;
+    creditAdjustments: number;
+    netCharges: number;
+    allocatedPayments: number;
+    unallocatedPayments: number;
+    preAdjustmentOutstanding: number;
+    studentCreditSurplus: number;
+    portfolioNetPosition: number;
+  };
   tuition?: { billed: number; allocated: number; outstanding: number };
   sports?: { billed: number; allocated: number; outstanding: number };
 };
@@ -139,8 +151,14 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await expect(tuitionRow).toContainText("220,000.25");
   await expect(tuitionRow).toContainText("190,000.10");
   await expect(tuitionRow).toContainText("30,000.15");
-  await expect(page.getByText(/Account-level discounts, adjustments and credits/)).toBeVisible();
+  await expect(page.getByText(/Reconciliation: net change from fee-level balances to positive student-account receivables/)).toBeVisible();
   await expect(page.getByText(/10,000\.00/).first()).toBeVisible();
+  const currentCollectionsTable = page.getByRole("table").filter({ hasText: "Fee type" });
+  await expect(currentCollectionsTable.getByRole("columnheader", { name: "Pre-adjustment outstanding" })).toBeVisible();
+  const currentCollectionsTotal = currentCollectionsTable.getByRole("row").last();
+  await expect(currentCollectionsTotal).toContainText(/190,000\.10/); // allocated, not cash including the ₦40k overpayment
+  await expect(currentCollectionsTotal).toContainText(/60,000\.15/); // post-adjustment positive student receivables
+  await expect(currentCollectionsTotal).toContainText(/73\.1%/); // allocated / gross billed, not cash / gross billed
 
   const sessionFilter = page.getByLabel("Academic Session");
   const termFilter = page.getByLabel("Academic Term");
@@ -151,6 +169,21 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   expect(currentActual.body.academicSessionId).toBe(fixture.sessionId);
     expect(currentActual.body.academicTermId).toBe(fixture.termId);
   checkIndependentTotals(currentActual.body as Record<string, unknown>, fixture.expected.current);
+  // Old frontend callers send only academicTermId; the new BFF/API retains that current-session path.
+  const legacyTermOnly = await page.evaluate(async termId => {
+    const response = await fetch(`/api/fees/overview?academicTermId=${termId}`);
+    return { status: response.status, body: await response.json() };
+  }, fixture.termId);
+  expect(legacyTermOnly.status).toBe(200);
+  expect(legacyTermOnly.body.academicSessionId).toBe(fixture.sessionId);
+  checkIndependentTotals(legacyTermOnly.body as Record<string, unknown>, fixture.expected.current);
+  const accounting = fixture.expected.current.accounting!;
+  expect(accounting.grossCharges - accounting.discounts + accounting.debitAdjustments - accounting.creditAdjustments).toBe(accounting.netCharges);
+  expect(accounting.grossCharges - accounting.allocatedPayments).toBe(accounting.preAdjustmentOutstanding);
+  expect(accounting.netCharges - accounting.allocatedPayments - accounting.unallocatedPayments).toBe(accounting.portfolioNetPosition);
+  expect(fixture.expected.current.outstanding - accounting.studentCreditSurplus).toBe(accounting.portfolioNetPosition);
+  const topOutstanding = currentActual.body.topOutstanding as Array<{ admissionNumber: string; totalCharges: number; totalPaid: number; outstandingBalance: number }>;
+  expect(topOutstanding).toEqual([expect.objectContaining({ admissionNumber: fixture.students.ada.admissionNumber, totalCharges: 160000.25, totalPaid: 90000.10, outstandingBalance: 60000.15 })]);
 
   // The API requires the session and term to belong together and to this tenant.
   const wrongSessionStatus = await page.evaluate(async ({ sessionId, termId }) => {
@@ -193,6 +226,8 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await sessionFilter.selectOption(fixture.sessionId);
   await expect(termFilter).toHaveValue(fixture.termId);
   await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
+  const returnedCurrent = page.getByRole("table").filter({ hasText: "Fee type" });
+  await expect(returnedCurrent.getByRole("row").last()).toContainText(/60,000\.15/);
 
   // Term 2 carries its own fictional payment. Term 1's cash and credit figures must not include it.
   await termFilter.selectOption({ label: fixture.termTwoName });
@@ -230,6 +265,8 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   writeFileSync(join(process.cwd(), "e2e", "finance-reconciliation.json"), JSON.stringify(snapshots, null, 2));
   await expect(page.getByText(/12\.34/).first()).toBeVisible();
   await expect(page.getByText(/40,000\.00/)).toHaveCount(0);
+  await expect(page.getByText(/260,000\.25/)).toHaveCount(0);
+  await expect(page.getByText(/60,000\.15/)).toHaveCount(0);
   await termFilter.selectOption({ label: fixture.termName });
   await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
 
