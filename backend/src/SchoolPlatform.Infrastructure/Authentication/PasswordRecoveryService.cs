@@ -288,7 +288,7 @@ public sealed class PasswordRecoveryService(
             catch (Exception exception) when (IsSerializableAbort(exception))
             {
                 await transaction.RollbackAsync(cancellationToken);
-                if (attempt == 2) return null;
+                if (attempt == 9) return null;
             }
         }
 
