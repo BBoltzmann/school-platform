@@ -52,6 +52,7 @@ test("finance sidebar entry and direct URL land on Fees Management", async ({ br
   const page = await context.newPage();
   await signIn(page, fixture.adminEmail, fixture.password, "admin");
   await page.goto(`/app/${slug}/dashboard`);
+  await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("link", { name: "Finance", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/app/${slug}/fees-management`));
 
@@ -84,8 +85,8 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.goto(`/app/${slug}/fees-management/discounts`);
   await expect(page.getByRole("heading", { name: "Add discount" })).toBeVisible();
 
-  await page.getByPlaceholder("Name").fill("Browser Discount");
-  await page.getByPlaceholder("Fixed amount").fill("15000");
+  await page.getByPlaceholder("Name", { exact: true }).fill("Browser Discount");
+  await page.getByPlaceholder("Fixed amount", { exact: true }).fill("15000");
   await page.getByRole("button", { name: "Create discount" }).click();
   await expect(page.getByText("Discount definition created.")).toBeVisible();
 
