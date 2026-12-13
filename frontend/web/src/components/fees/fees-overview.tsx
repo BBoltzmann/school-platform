@@ -131,11 +131,12 @@ export function FeesOverviewWorkspace({
         </div>
 
         <div className="w-full sm:w-64">
-          <label className="mb-2 block text-xs font-medium text-muted-foreground">
+          <label htmlFor="fees-academic-term" className="mb-2 block text-xs font-medium text-muted-foreground">
             Academic Term
           </label>
 
           <select
+            id="fees-academic-term"
             value={academicTermId}
             onChange={event =>
               setAcademicTermId(
