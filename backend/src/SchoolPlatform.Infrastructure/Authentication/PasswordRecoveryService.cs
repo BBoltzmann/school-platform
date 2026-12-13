@@ -145,6 +145,83 @@ public sealed class PasswordRecoveryService(
         }
     }
 
+    // School-scoped one-time-code recovery used by the staff portal. The code is
+    // emailed to the staff member's own mailbox and entered in the staff reset form.
+    // It is never a deployment-wide operator credential.
+    public async Task RequestOneTimeCodeAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        var email = request.Email.Trim().ToLowerInvariant();
+        var slug = request.TenantSlug.Trim().ToLowerInvariant();
+        var identity = await (
+            from user in database.Users
+            join membership in database.TenantMemberships on user.Id equals membership.UserId
+            join tenant in database.Tenants on membership.TenantId equals tenant.Id
+            where user.Email == email && user.IsActive && membership.IsActive
+                && tenant.Slug == slug && tenant.IsActive && user.PasswordHash != null
+            select new { User = user, TenantId = tenant.Id, SchoolName = tenant.Name }
+        ).SingleOrDefaultAsync(cancellationToken);
+        if (identity is null) return;
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        // Bound mail volume for a known user without affecting the public response.
+        if (await database.PasswordResetTokens.AnyAsync(x => x.UserId == identity.User.Id
+            && x.UsedAtUtc == null && x.CreatedAtUtc > now.AddMinutes(-1), cancellationToken)) return;
+
+        var rawCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, Hash(rawCode), now.AddMinutes(30));
+        database.PasswordResetTokens.Add(reset);
+        await database.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await emailSender.SendOneTimeCodeAsync(identity.User.Email, rawCode, identity.SchoolName, cancellationToken);
+        }
+        catch
+        {
+            // A failed delivery must not leave a usable code or block the next attempt.
+            await database.PasswordResetTokens.Where(x => x.Id == reset.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAtUtc, now), CancellationToken.None);
+            throw;
+        }
+    }
+
+    public async Task<string?> ResetWithOneTimeCodeAsync(OneTimeCodeResetRequest request, CancellationToken cancellationToken = default)
+    {
+        var code = request.Code?.Trim().ToUpperInvariant();
+        if (!PasswordPolicy.IsValid(request.NewPassword)
+            || code is not { Length: 64 }
+            || !code.All(char.IsAsciiHexDigit)
+            || !AuthInput.EmailIsValid(request.Email)
+            || !AuthInput.SlugIsValid(request.TenantSlug?.Trim().ToLowerInvariant())) return null;
+        var email = request.Email.Trim().ToLowerInvariant();
+        var slug = request.TenantSlug!.Trim().ToLowerInvariant();
+        var hash = Hash(code);
+        var now = clock.GetUtcNow().UtcDateTime;
+        await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        try
+        {
+            var token = await database.PasswordResetTokens.AsNoTracking().SingleOrDefaultAsync(
+                x => x.TokenHash == hash && x.UsedAtUtc == null && x.ExpiresAtUtc > now, cancellationToken);
+            if (token is null) return null;
+            var user = await database.Users.SingleOrDefaultAsync(x => x.Id == token.UserId && x.IsActive && x.Email == email, cancellationToken);
+            var slugMatch = await (from tenant in database.Tenants
+                join membership in database.TenantMemberships on tenant.Id equals membership.TenantId
+                where tenant.Id == token.TenantId && tenant.Slug == slug && tenant.IsActive
+                    && membership.IsActive && membership.UserId == token.UserId
+                select tenant.Slug).SingleOrDefaultAsync(cancellationToken);
+            if (user is null || slugMatch is null) return null;
+
+            await ChangePasswordAsync(user, request.NewPassword, now, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return slugMatch;
+        }
+        catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
+            || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return null;
+        }
+    }
+
     private async Task ChangePasswordAsync(User user, string password, DateTime now, CancellationToken cancellationToken)
     {
         // Shared by email/token and temporary recovery: consume outstanding tokens,

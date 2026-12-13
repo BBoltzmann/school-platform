@@ -4,6 +4,10 @@ public sealed record ForgotPasswordRequest(string Email, string TenantSlug);
 public sealed record ResetPasswordRequest(string Token, string NewPassword);
 public sealed record SetupInvitationContext(string SchoolName, string SchoolSlug, string Email, DateTime ExpiresAtUtc, string Status);
 
+// School-scoped one-time-code reset: the code is emailed to the staff member's
+// own mailbox and entered in the staff reset form. It is never an operator-shared secret.
+public sealed record OneTimeCodeResetRequest(string Email, string TenantSlug, string Code, string NewPassword);
+
 public sealed record DirectPasswordResetRequest(string Email, string TenantSlug, string RecoveryCode, string NewPassword);
 public interface ITemporaryPasswordResetAccess
 {
@@ -17,6 +21,8 @@ public interface IPasswordRecoveryService
     Task RequestAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default);
     Task<string?> ResetAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default);
     Task<SetupInvitationContext?> GetSetupInvitationAsync(string token, CancellationToken cancellationToken = default);
+    Task RequestOneTimeCodeAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default);
+    Task<string?> ResetWithOneTimeCodeAsync(OneTimeCodeResetRequest request, CancellationToken cancellationToken = default);
 }
 
 public static class PasswordPolicy

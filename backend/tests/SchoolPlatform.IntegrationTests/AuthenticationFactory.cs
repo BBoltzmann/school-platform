@@ -30,6 +30,7 @@ public sealed class TestClock : TimeProvider
 public sealed class TestEmailSender : IEmailSender
 {
     public List<(string Email, Uri Url)> Messages { get; } = [];
+    public List<(string Email, string Code, string SchoolName)> OneTimeCodes { get; } = [];
     public bool Fail { get; set; }
     public Task SendPasswordResetAsync(string email, Uri resetUrl, CancellationToken cancellationToken = default)
     {
@@ -38,6 +39,13 @@ public sealed class TestEmailSender : IEmailSender
         return Task.CompletedTask;
     }
     public string LatestToken => Messages.Last().Url.Query.Split("token=")[1];
+    public Task SendOneTimeCodeAsync(string email, string code, string schoolName, CancellationToken cancellationToken = default)
+    {
+        if (Fail) throw new InvalidOperationException("Test delivery failure");
+        OneTimeCodes.Add((email, code, schoolName));
+        return Task.CompletedTask;
+    }
+    public string LatestCode => OneTimeCodes.Last().Code;
 }
 
 public sealed class AuthenticationFactory(bool allowSignup = true, bool directResetEnabled = false) : WebApplicationFactory<Program>

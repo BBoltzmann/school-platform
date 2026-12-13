@@ -2,6 +2,8 @@
 
 **Current UI:** password recovery temporarily uses the [direct recovery-code flow](temporary-password-reset.md). The email/token implementation described below is retained but is not rendered by the current recovery pages.
 
+**Staff portal:** staff login routes to the school-scoped, emailed one-time-code flow (`docs/staff-one-time-code.md`) instead. The staff form carries the school from staff login and asks the staff member to enter their own email; it never asks for the shared operator code.
+
 ## Production configuration
 
 Set these in Railway's environment; do not put provider credentials in source files:

@@ -39,12 +39,20 @@ variables.
 
 ## Recovery and school creation
 
-Password recovery currently uses a temporary recovery-code form at `/forgot-password`.
+Password recovery uses a temporary recovery-code form at `/forgot-password`.
 The legacy `/reset-password` page redirects there. See the
 [temporary recovery setup](../../docs/temporary-password-reset.md) for Railway flags
 and the disable switch. No recovery code is configured in the frontend. Public onboarding is at `/create-school` and requires
 `ALLOW_PUBLIC_SCHOOL_SIGNUP=true` in both Vercel and Railway. Login defaults to
 `antioch-college` and also accepts the slug of a newly created school.
+
+**Staff portal users use the school-scoped, emailed one-time-code flow instead.**
+The staff login **Forgot password?** link goes to
+`/schools/[schoolSlug]/staff/reset-password`, where the form carries the school
+from the staff login page and asks the staff member to enter their own email.
+Staff never see the shared operator code or a hard-coded email. The admin login
+and generic `/login` keep the operator recovery form. See
+[staff one-time code recovery](../../docs/staff-one-time-code.md).
 
 See [authentication deployment and file-by-file changes](../../docs/authentication.md)
 for the required EF migration, SMTP environment variables, tenant/email semantics,

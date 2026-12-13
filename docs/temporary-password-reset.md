@@ -6,6 +6,12 @@ new password, and confirmation. Antioch defaults to `antiochcollege41@gmail.com`
 and `antioch-college`. No recovery code is embedded in frontend code, defaults,
 URLs, local storage, or browser environment variables.
 
+**Staff portal users no longer route here.** Staff logins carry the school to a
+school-scoped, emailed one-time-code flow (`/schools/[schoolSlug]/staff/reset-password`)
+that asks for the staff member's own email and never asks for this shared operator
+code — see `docs/staff-one-time-code.md`. This document still covers the operator
+flow for admin/super-admin login pages, which keep the direct recovery form.
+
 ## Required Railway environment variables
 
 | Variable | Configuration |
