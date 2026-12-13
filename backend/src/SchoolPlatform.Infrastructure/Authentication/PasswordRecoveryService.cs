@@ -48,7 +48,7 @@ public sealed class PasswordRecoveryService(
             && x.Purpose == PasswordResetPurposes.ResetLink && x.UsedAtUtc == null && x.CreatedAtUtc > now.AddMinutes(-1), cancellationToken)) return;
 
         var rawToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, Hash(rawToken), now.AddMinutes(30));
+        var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, Hash(rawToken), now.AddMinutes(30), createdAtUtc: now);
         database.PasswordResetTokens.Add(reset);
         await database.SaveChangesAsync(cancellationToken);
         try
@@ -183,7 +183,7 @@ public sealed class PasswordRecoveryService(
         var rawCode = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString("D6");
         var hash = oneTimeCodeProtection.Protect(rawCode);
         var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, hash,
-            now.AddMinutes(OneTimeCodeProtection.ExpiryMinutes), PasswordResetPurposes.OneTimeCode);
+            now.AddMinutes(OneTimeCodeProtection.ExpiryMinutes), PasswordResetPurposes.OneTimeCode, now);
 
         // At most one live staff code: retire every other pending one so an older
         // emailed code cannot be used after a fresh request.

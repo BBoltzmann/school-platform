@@ -15,7 +15,7 @@ public sealed class PasswordResetToken : Entity
     private PasswordResetToken() { }
 
     public PasswordResetToken(Guid userId, Guid tenantId, string tokenHash, DateTime expiresAtUtc,
-        string purpose = PasswordResetPurposes.ResetLink)
+        string purpose = PasswordResetPurposes.ResetLink, DateTime? createdAtUtc = null)
     {
         if (!PasswordResetPurposes.IsKnown(purpose)) throw new ArgumentException("Unknown password reset purpose.", nameof(purpose));
         UserId = userId;
@@ -23,6 +23,7 @@ public sealed class PasswordResetToken : Entity
         TokenHash = tokenHash;
         ExpiresAtUtc = expiresAtUtc;
         Purpose = purpose;
+        CreatedAtUtc = createdAtUtc ?? DateTime.UtcNow;
     }
 
     public Guid UserId { get; private set; }
