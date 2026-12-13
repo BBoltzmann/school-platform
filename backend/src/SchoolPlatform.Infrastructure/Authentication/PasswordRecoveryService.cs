@@ -75,7 +75,7 @@ public sealed class PasswordRecoveryService(
         try
         {
             var token = await database.PasswordResetTokens.AsNoTracking().SingleOrDefaultAsync(
-                x => x.TokenHash == hash && x.UsedAtUtc == null && x.ExpiresAtUtc > now, cancellationToken);
+                x => x.TokenHash == hash && x.Purpose == PasswordResetPurposes.ResetLink && x.UsedAtUtc == null && x.ExpiresAtUtc > now, cancellationToken);
             if (token is null) return null;
             var user = await database.Users.SingleOrDefaultAsync(x => x.Id == token.UserId && x.IsActive, cancellationToken);
             var slug = await (from tenant in database.Tenants
@@ -104,7 +104,7 @@ public sealed class PasswordRecoveryService(
         var invitation = await (from reset in database.PasswordResetTokens.AsNoTracking()
             join user in database.Users.AsNoTracking() on reset.UserId equals user.Id
             join tenant in database.Tenants.AsNoTracking() on reset.TenantId equals tenant.Id
-            where reset.TokenHash == hash
+            where reset.TokenHash == hash && reset.Purpose == PasswordResetPurposes.ResetLink
             select new { reset, user, tenant }).SingleOrDefaultAsync(cancellationToken);
         if (invitation is null) return null;
         var status = invitation.reset.UsedAtUtc is not null
