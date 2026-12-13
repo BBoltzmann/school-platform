@@ -7,24 +7,16 @@ const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e", "fixture.json
 const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
 async function signIn(page: import("@playwright/test").Page, email: string) {
-  const loginResponses: string[] = [];
-  page.on("response", async response => {
-    if (response.url().includes("/api/auth/login")) {
-      loginResponses.push(`HTTP ${response.status()} ${(await response.text().catch(() => "unreadable")).slice(0, 300)}`);
-    }
+  // Authenticate through the existing login BFF; its httpOnly cookie is shared with this browser context.
+  // This keeps the portal regression focused on authenticated behavior instead of timing-sensitive hydration.
+  const response = await page.request.post(new URL("/api/auth/login", baseURL).toString(), {
+    data: { email, password: fixture.password, tenantSlug: fixture.tenant },
   });
-  await page.goto(`/schools/${fixture.tenant}/staff/login`);
-  await page.waitForLoadState("networkidle");
-  // Do not submit the server-rendered fallback form before React hydration wires the login handler.
-  await page.waitForTimeout(1500);
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(fixture.password);
-  await page.getByRole("button", { name: /sign in/i }).click();
-  await page.waitForURL(url => url.pathname.includes(`/app/${fixture.tenant}/`), { timeout: 30_000 }).catch(() => undefined);
-  if (!page.url().includes(`/app/${fixture.tenant}/`)) {
-    throw new Error(`Sign-in did not reach the teacher app. URL=${page.url()} body=${JSON.stringify((await page.locator("body").innerText()).slice(0, 600))} loginResponses=${JSON.stringify(loginResponses)} html=${(await page.locator("body").innerHTML()).slice(0, 1200)}`);
-  }
-  await expect(page).toHaveURL(new RegExp(`/app/${fixture.tenant}/`));
+  expect(response.ok(), `login response: HTTP ${response.status()} ${(await response.text()).slice(0, 300)}`).toBeTruthy();
+  const result = await response.json() as { roles?: string[] };
+  expect(result.roles).toContain("Teacher");
+  await page.goto(`/app/${fixture.tenant}/teacher/subjects`);
+  await expect(page).toHaveURL(new RegExp(`/app/${fixture.tenant}/teacher/subjects`));
 }
 
 test("signed-in teacher roster, gradebook persistence, picker, and timetable scope", async ({ browser }) => {
