@@ -10,6 +10,22 @@ ADMIN=admin@finance-e2e.test
 ADMIN_PASSWORD=Fictional-admin-pass-123
 TEACHER_PASSWORD=Fictional-teacher-pass-123
 
+get() {
+  local path=$1 token=${2:-} response code payload
+  if [[ -n "$token" ]]; then
+    response=$(curl -sS -w '\n%{http_code}' "$API$path" -H "Authorization: Bearer $token")
+  else
+    response=$(curl -sS -w '\n%{http_code}' "$API$path")
+  fi
+  code=${response##*$'\n'}
+  payload=${response%$'\n'*}
+  if (( code < 200 || code >= 300 )); then
+    echo "GET $path returned HTTP $code: $payload" >&2
+    return 1
+  fi
+  printf '%s' "$payload"
+}
+
 post() {
   local path=$1 body=$2 token=${3:-} response code payload
   if [[ -n "$token" ]]; then
@@ -31,8 +47,9 @@ post "/api/platform/bootstrap-school" '{"schoolName":"Finance Fictional School",
 login=$(post /api/auth/login '{"email":"'"$ADMIN"'","password":"'"$ADMIN_PASSWORD"'","tenantSlug":"finance-e2e"}')
 admin_token=$(jq -er .accessToken <<<"$login")
 
-campus=$(post /api/academics/campuses '{"name":"Main Campus"}' "$admin_token")
-campus_id=$(jq -er .id <<<"$campus")
+# The bootstrap already created the first campus; reuse it instead of creating another.
+campus=$(get /api/academics/setup "$admin_token")
+campus_id=$(jq -er '.campuses[0].id' <<<"$campus")
 session=$(post /api/academics/sessions '{"name":"Finance Session 2026","startDate":"2026-01-01","endDate":"2030-12-31","isCurrent":true}' "$admin_token")
 session_id=$(jq -er .id <<<"$session")
 term=$(post /api/academics/terms '{"academicSessionId":"'"$session_id"'","name":"Finance Term 1","startDate":"2026-01-01","endDate":"2030-12-31","sortOrder":1}' "$admin_token")
@@ -44,7 +61,9 @@ class_id=$(jq -er .id <<<"$class")
 
 make_student() {
   local admission=$1 first=$2 middle=$3 last=$4
-  post /api/students '{"admissionNumber":"'"$admission"'","firstName":"'"$first"'","middleName":'"'$middle'"',"lastName":"'"$last"'","dateOfBirth":"2010-01-01","gender":"Female","admissionDate":"2026-01-01","email":null,"phone":null,"academicSessionId":"'"$session_id"'","academicLevelId":"'"$level_id"'","classGroupId":"'"$class_id"'"}' "$admin_token"
+  local middle_json='null'
+  if [[ -n "$middle" ]]; then middle_json="\"$middle\""; fi
+  post /api/students '{"admissionNumber":"'"$admission"'","firstName":"'"$first"'","middleName":'"$middle_json"',"lastName":"'"$last"'","dateOfBirth":"2010-01-01","gender":"Female","admissionDate":"2026-01-01","email":null,"phone":null,"academicSessionId":"'"$session_id"'","academicLevelId":"'"$level_id"'","classGroupId":"'"$class_id"'"}' "$admin_token"
 }
 ada=$(make_student "FIN-A-1" "Ada" "" "Lovelace"); ada_id=$(jq -er .id <<<"$ada")
 ayo=$(make_student "FIN-A-2" "Ayo" "" "Obi"); ayo_id=$(jq -er .id <<<"$ayo")
