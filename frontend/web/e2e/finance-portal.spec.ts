@@ -25,9 +25,12 @@ async function signIn(page: import("@playwright/test").Page, email: string, pass
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: /sign in/i }).click();
-  await page.waitForTimeout(750);
-  if (!page.url().includes(`/app/${slug}/`)) {
-    throw new Error(`Sign-in did not reach the portal. URL=${page.url()} body=${JSON.stringify((await page.locator("body").innerText()).slice(0, 600))}`);
+  try {
+    await page.waitForURL(url => url.pathname.includes(`/app/${slug}/`), { timeout: 60_000 });
+  } catch {
+    const body = await page.locator("body").innerText();
+    const errors = await page.locator("[role=alert]").allInnerTexts().catch(() => []);
+    throw new Error(`Sign-in did not reach the portal. URL=${page.url()} body=${JSON.stringify(body.slice(0, 600))} errors=${JSON.stringify(errors.slice(0, 400))}`);
   }
 }
 

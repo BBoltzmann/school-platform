@@ -48,6 +48,7 @@ jobs:
       Jwt__Issuer: SchoolPlatform.Api
       Jwt__Audience: SchoolPlatform.Web
       E2E_API_URL: http://127.0.0.1:5221
+      SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
       TEACHER_INVITE_BASE_URL: http://127.0.0.1:3000
       E2E_BASE_URL: http://127.0.0.1:3000
     steps:
