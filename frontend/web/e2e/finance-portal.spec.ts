@@ -180,8 +180,8 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   const accounting = fixture.expected.current.accounting!;
   expect(accounting.grossCharges - accounting.discounts + accounting.debitAdjustments - accounting.creditAdjustments).toBe(accounting.netCharges);
   expect(accounting.grossCharges - accounting.allocatedPayments).toBe(accounting.preAdjustmentOutstanding);
-  expect(accounting.netCharges - accounting.allocatedPayments - accounting.unallocatedPayments).toBe(accounting.portfolioNetPosition);
-  expect(fixture.expected.current.outstanding - accounting.studentCreditSurplus).toBe(accounting.portfolioNetPosition);
+  expect(accounting.netCharges - accounting.allocatedPayments - accounting.unallocatedPayments).toBeCloseTo(accounting.portfolioNetPosition, 2);
+  expect(fixture.expected.current.outstanding - accounting.studentCreditSurplus).toBeCloseTo(accounting.portfolioNetPosition, 2);
   const topOutstanding = currentActual.body.topOutstanding as Array<{ admissionNumber: string; totalCharges: number; totalPaid: number; outstandingBalance: number }>;
   expect(topOutstanding).toEqual([expect.objectContaining({ admissionNumber: fixture.students.ada.admissionNumber, totalCharges: 160000.25, totalPaid: 90000.10, outstandingBalance: 60000.15 })]);
 

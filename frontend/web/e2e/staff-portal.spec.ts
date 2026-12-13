@@ -16,6 +16,8 @@ async function signIn(page: import("@playwright/test").Page, email: string) {
   await page.goto(`/schools/${fixture.tenant}/staff/login`);
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(fixture.password);
+  // Let the client login handler hydrate before submitting the form.
+  await page.waitForTimeout(750);
   await page.getByRole("button", { name: /sign in/i }).click();
   await page.waitForURL(url => url.pathname.includes(`/app/${fixture.tenant}/`), { timeout: 30_000 }).catch(() => undefined);
   if (!page.url().includes(`/app/${fixture.tenant}/`)) {
