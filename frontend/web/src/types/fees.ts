@@ -80,6 +80,14 @@ export type RecentFeePayment = {
   createdAtUtc: string;
 };
 
+export type FeeItemCollection = {
+  feeItemId: string;
+  feeItemName: string;
+  totalBilled: number;
+  totalCollected: number;
+  totalOutstanding: number;
+};
+
 export type FeesOverview = {
   academicTermId: string;
   totalBilled: number;
@@ -92,4 +100,5 @@ export type FeesOverview = {
   fullyPaidStudents: number;
   topOutstanding: OutstandingStudent[];
   recentPayments: RecentFeePayment[];
+  collectionsByFeeItem: FeeItemCollection[];
 };

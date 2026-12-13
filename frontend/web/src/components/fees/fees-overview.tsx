@@ -21,6 +21,7 @@ import type {
   FeesOverview,
   FeesSetup,
 } from "@/types/fees";
+import { FeeCollectionsPanel } from "./fees-collections-panel";
 
 export function FeesOverviewWorkspace({
   setup,
@@ -282,6 +283,13 @@ export function FeesOverviewWorkspace({
               </span>
             </div>
           </section>
+
+          <FeeCollectionsPanel
+            collections={overview.collectionsByFeeItem ?? []}
+            totalBilled={overview.totalBilled}
+            totalCollected={overview.totalCollected}
+            totalOutstanding={overview.totalOutstanding}
+          />
 
           <div className="grid gap-6 xl:grid-cols-2">
             <OutstandingTable
