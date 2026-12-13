@@ -241,7 +241,10 @@ public sealed class PasswordRecoveryService(
         // Bounded retry on serializable aborts so concurrent submissions cannot
         // bypass the attempt limit: each retry re-reads the token, so wrong-code
         // attempts accumulate across racing requests instead of being lost.
-        for (var attempt = 0; attempt < 3; attempt++)
+        // A single request is allowed several attempts because a racing
+        // request can win the transaction between this request's read and write;
+        // the limit itself remains the hard stop.
+        for (var attempt = 0; attempt < 10; attempt++)
         {
             await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
             try
