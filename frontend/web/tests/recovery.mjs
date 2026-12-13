@@ -140,7 +140,7 @@ test('direct reset reports disabled, rejected, rate-limited and service failures
 });
 
 
-test('direct-reset form prefills Antioch and leaves the recovery-code field empty', () => {
+test('direct-reset form contains no hard-coded account prefill and leaves the recovery-code field empty', () => {
   const { DirectRecoveryForm } = load('src/components/auth/direct-recovery-form.tsx', {}, undefined, {
     react: React,
     'react/jsx-runtime': jsxRuntime,
@@ -149,9 +149,12 @@ test('direct-reset form prefills Antioch and leaves the recovery-code field empt
     '@/components/ui/button': { Button: props => React.createElement('button', props) },
     '@/lib/auth/recovery': recovery,
   });
-  const html = renderToStaticMarkup(React.createElement(DirectRecoveryForm, {}));
-  assert.match(html, /value="antiochcollege41@gmail.com"/);
+  const html = renderToStaticMarkup(React.createElement(DirectRecoveryForm, { initialTenantSlug: 'antioch-college' }));
   assert.match(html, /value="antioch-college"/);
+  assert.doesNotMatch(html, /gmail\.com/);
+  const empty = renderToStaticMarkup(React.createElement(DirectRecoveryForm, {}));
+  assert.doesNotMatch(empty, /value="antioch-college"/);
+  assert.doesNotMatch(empty, /gmail\.com/);
   const codeField = html.match(/<input[^>]*name="recoveryCode"[^>]*>/)?.[0];
   assert.ok(codeField);
   assert.match(codeField, /type="password"/);

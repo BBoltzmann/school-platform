@@ -75,5 +75,5 @@ invite_and_activate "$ineligible_id" denied@e2e-school.test
 invite_and_activate "$past_id" past@e2e-school.test
 
 cat > frontend/web/e2e/fixture.json <<EOF
-{"tenant":"e2e-school","password":"$TEACHER_PASSWORD","eligible":"eligible@e2e-school.test","ineligible":"denied@e2e-school.test","past":"past@e2e-school.test","class1":"$c1_id","class2":"$c2_id","pastClass":"$cold_id","subject":"$math_id","term":"$(jq -er .id <<<"$term")"}
+{"tenant":"e2e-school","password":"$TEACHER_PASSWORD","eligible":"eligible@e2e-school.test","ineligible":"denied@e2e-school.test","past":"past@e2e-school.test","class1":"$c1_id","class2":"$c2_id","pastClass":"$cold_id","subject":"$math_id","term":"$(jq -er .id <<<"$term")","adminEmail":"$ADMIN","adminPassword":"$ADMIN_PASSWORD"}
 EOF

@@ -13,6 +13,7 @@ import {
 import { EditStaffDialog } from "@/components/staff/edit-staff-dialog";
 import { TeachingAssignmentsCard } from "@/components/staff/teaching-assignments-card";
 import { TeacherInviteActions } from "@/components/staff/teacher-invite-actions";
+import { PasswordRecoveryActions } from "@/components/staff/password-recovery-actions";
 
 import {
   getStaffAvailability,
@@ -223,6 +224,8 @@ export default async function StaffProfilePage({
       {staff.isTeachingStaff && (
         <TeacherInviteActions staffId={staff.id} />
       )}
+
+      <PasswordRecoveryActions staffId={staff.id} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <section className="rounded-xl border bg-card shadow-sm">

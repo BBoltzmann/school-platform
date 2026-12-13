@@ -1,0 +1,166 @@
+name: Staff one-time-code end-to-end verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/staff-one-time-code-e2e.yml'
+      - 'backend/**'
+      - 'frontend/web/**'
+  push:
+    branches:
+      - arena/de84151c-school-platform
+
+permissions:
+  contents: read
+
+jobs:
+  end-to-end:
+    name: Real API + real frontend + disposable PostgreSQL + isolated SMTP inbox
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: school_auth_test
+          POSTGRES_PASSWORD: isolated-e2e-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U school_auth_test -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5433;Database=postgres;Username=school_auth_test;Password=isolated-e2e-password
+      Jwt__Key: isolated-e2e-only-signing-key-with-128-bits-of-fictional-randomness
+      Jwt__Issuer: SchoolPlatform.Api
+      Jwt__Audience: SchoolPlatform.Web
+      EMAIL_PROVIDER: smtp
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 2525
+      SMTP_FROM: noreply@school.test
+      SMTP_ENABLE_TLS: "false"
+      ONE_TIME_CODE_HMAC_KEY: isolated-e2e-only-hmac-key-with-128-bits-of-fictional-randomness
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://127.0.0.1:5221
+      SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
+      E2E_API_URL: http://127.0.0.1:5221
+      E2E_BASE_URL: http://127.0.0.1:3000
+      E2E_INBOX_DIR: /tmp/e2e-smtp-inbox
+      E2E_SCHOOL_SLUG: e2e-fictional-school
+      E2E_EMAIL: teacher@fictional-school.test
+      E2E_OLD_PASSWORD: Fictional-old-password-123
+      E2E_NEW_PASSWORD: Fictional-new-password-456
+      PGPASSWORD: isolated-e2e-password
+      E2E_PSQL_ARGS_JSON: '["-h","127.0.0.1","-p","5433","-U","school_auth_test","-d","postgres"]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install frontend dependencies
+        working-directory: frontend/web
+        run: npm ci
+
+      - name: Start the isolated SMTP capture inbox
+        run: |
+          node frontend/web/e2e/smtp-inbox.mjs --port 2525 --dir /tmp/e2e-smtp-inbox > /tmp/e2e-inbox.log 2>&1 &
+          sleep 2
+          cat /tmp/e2e-inbox.log
+
+      - name: Restore, migrate and build the real ASP.NET API
+        run: |
+          set -o pipefail
+          dotnet tool restore
+          dotnet restore backend/SchoolPlatform.sln
+          dotnet build backend/src/SchoolPlatform.Api/SchoolPlatform.Api.csproj --no-restore -m:1 2>&1 | tee /tmp/e2e-api-build.log
+
+      - name: Apply migrations to the disposable PostgreSQL
+        run: |
+          set -o pipefail
+          dotnet ef database update --connection "$ConnectionStrings__DefaultConnection" --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api 2>&1 | tee /tmp/e2e-migration.log
+          code=${PIPESTATUS[0]}
+          tail -n 20 /tmp/e2e-migration.log >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Migration step failed::$(tail -c 1000 /tmp/e2e-migration.log | tr '\n' ' ' | head -c 3000)"
+          fi
+          exit "$code"
+
+      - name: Start the real ASP.NET API
+        run: |
+          nohup dotnet run --project backend/src/SchoolPlatform.Api --no-build > /tmp/e2e-api.log 2>&1 &
+          echo "API pid: $!"
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5221/health >/dev/null 2>&1; then echo "API healthy"; exit 0; fi
+            sleep 2
+          done
+          cat /tmp/e2e-api.log
+          exit 1
+
+      - name: Seed the fictional school and account through the API
+        run: |
+          set -o pipefail
+          body=$(python3 -c 'import json, os; print(json.dumps({"schoolName":"E2E Fictional School","slug":os.environ["E2E_SCHOOL_SLUG"],"campusName":"E2E Campus","adminEmail":os.environ["E2E_EMAIL"],"adminFirstName":"Fictional","adminLastName":"Staff","adminPassword":os.environ["E2E_OLD_PASSWORD"]}))')
+          resp=$(curl -sS -w '\n%{http_code}' -X POST "$E2E_API_URL/api/platform/bootstrap-school" -H 'Content-Type: application/json' -d "$body")
+          code=${resp##*$'\n'}
+          payload=${resp%$'\n'*}
+          echo "bootstrap returned HTTP $code"
+          if [ "$code" != "201" ]; then echo "$payload" >&2; exit 1; fi
+          sleep 1
+
+      - name: Start the real frontend (Next.js dev server, same code as production)
+        working-directory: frontend/web
+        run: |
+          npm run dev > /tmp/e2e-web.log 2>&1 &
+          echo "web pid: $!"
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then echo "frontend ready"; exit 0; fi
+            sleep 2
+          done
+          cat /tmp/e2e-web.log
+          exit 1
+
+      - name: Staff one-time-code recovery flow (real API + real frontend + isolated inbox)
+        run: |
+          set -o pipefail
+          node frontend/web/e2e/staff-one-time-code-flow.mjs 2>&1 | tee /tmp/e2e-flow.log
+          code=${PIPESTATUS[0]}
+          cat /tmp/e2e-flow.log >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$code" -ne 0 ]; then
+            msg=$(tail -c 3000 /tmp/e2e-flow.log | tr '\n' ' ' | sed -e 's/%/%25/g' -e 's/:/%3A/g' -e 's/,/%2C/g' | head -c 8000)
+            echo "::error title=Staff one-time-code flow failed::$msg"
+            cat /tmp/e2e-flow.log
+          fi
+          exit "$code"
+
+      - name: Publish run metadata
+        if: always()
+        run: |
+          echo "SHA: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Ref: ${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Backend: real ASP.NET API (Development env, disposable PostgreSQL, isolated SMTP inbox)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Frontend: real Next.js frontend (same code as production)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Checks: staff login reset link -> code request -> inbox code (never logged) -> wrong codes -> resend cooldown -> 5-attempt consumption -> expired code -> cross-school code -> reset -> old password rejection -> pre-reset session revocation -> new password sign-in -> school dashboard" >> "$GITHUB_STEP_SUMMARY"
+          echo "Disclosure: the expired-code step nudges the disposable database's expiry via psql (never via the API); no code is logged or printed." >> "$GITHUB_STEP_SUMMARY"
+          tail -n 20 /tmp/e2e-api.log >> "$GITHUB_STEP_SUMMARY" || true
+          tail -n 20 /tmp/e2e-web.log >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload frontend and API logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staff-one-time-code-e2e-logs
+          path: |
+            /tmp/e2e-api.log
+            /tmp/e2e-web.log
+            /tmp/e2e-inbox.log
+            /tmp/e2e-migration.log
+            /tmp/e2e-api-build.log
+            /tmp/e2e-flow.log
+          if-no-files-found: ignore
