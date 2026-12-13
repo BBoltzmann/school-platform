@@ -65,7 +65,7 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
   await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
   await expect(page.getByText(/60,000\.15/).first()).toBeVisible();
-  await expect(page.getByText("Unallocated cash")).toBeVisible();
+  await expect(page.getByText("Unallocated cash").first()).toBeVisible();
   await expect(page.getByText(/40,000\.00/).first()).toBeVisible();
   const tuitionRow = page.getByRole("row").filter({ hasText: "Tuition" });
   await expect(tuitionRow).toContainText("220,000.25");
