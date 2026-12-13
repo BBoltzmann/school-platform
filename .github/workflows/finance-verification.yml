@@ -1,0 +1,153 @@
+name: Finance verification
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [arena/finance-fee-management-fixes]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Production frontend build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend/web
+        run: npm ci
+      - name: Production frontend build
+        working-directory: frontend/web
+        run: npm run build
+
+  browser-e2e:
+    name: Signed-in browser walkthrough (disposable PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: finance_user
+          POSTGRES_PASSWORD: finance-disposable-only
+          POSTGRES_DB: finance_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U finance_user -d finance_e2e"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=finance_e2e;Username=finance_user;Password=finance-disposable-only
+      Jwt__Key: isolated-finance-only-signing-key-with-128-bits-of-fictional-randomness
+      Jwt__Issuer: SchoolPlatform.Api
+      Jwt__Audience: SchoolPlatform.Web
+      E2E_API_URL: http://127.0.0.1:5221
+      E2E_BASE_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Apply migrations to disposable PostgreSQL
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+        run: |
+          set -o pipefail
+          dotnet restore backend/SchoolPlatform.sln 2>&1 | tee /tmp/finance-restore.log
+          dotnet tool restore 2>&1 | tee /tmp/finance-tool.log
+          set +e
+          dotnet ef database update --verbose --connection "$ConnectionStrings__DefaultConnection" --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api 2>&1 | tee /tmp/finance-migration.log
+          result=${PIPESTATUS[0]}
+          set -e
+          tail -n 60 /tmp/finance-migration.log >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            echo "::error title=Disposable PostgreSQL migration failed::$(tail -n 10 /tmp/finance-migration.log | tr '\n' ' ')"
+          fi
+          exit "$result"
+      - name: Start isolated API
+        run: |
+          ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://0.0.0.0:5221 dotnet run --project backend/src/SchoolPlatform.Api --no-build > /tmp/finance-api.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5221/health >/dev/null 2>&1; then exit 0; fi
+            if curl -sS http://127.0.0.1:5221/api/tenant/context >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/finance-api.log
+          exit 1
+      - name: Seed fictional billing records through development APIs
+        run: |
+          set +e
+          bash frontend/web/e2e/seed-finance-fixture.sh 2>&1 | tee /tmp/finance-seed.log
+          result=${PIPESTATUS[0]}
+          tail -n 30 /tmp/finance-seed.log >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            echo "::error title=Fictional fixture seeding failed::$(tail -n 8 /tmp/finance-seed.log | tr '\n' ' ')"
+          fi
+          exit "$result"
+      - name: Install frontend dependencies and Chromium
+        working-directory: frontend/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Start Next.js frontend
+        working-directory: frontend/web
+        run: |
+          npm run dev -- --hostname 0.0.0.0 > /tmp/finance-web.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/finance-web.log
+          exit 1
+      - name: Signed-in Finance browser walkthrough
+        working-directory: frontend/web
+        run: |
+          set +e
+          npx playwright test finance-portal.spec.ts 2>&1 | tee /tmp/finance-playwright.log
+          result=${PIPESTATUS[0]}
+          tail -n 40 /tmp/finance-playwright.log >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/finance-playwright.log | tr '\n' ' ')"
+          exit "$result"
+      - name: Publish browser run details
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          log = Path('/tmp/finance-playwright.log')
+          if not log.exists():
+              print('::warning::Playwright did not produce a log; inspect the preceding startup step.')
+              raise SystemExit(0)
+          text = log.read_text(errors='replace')
+          lines = text.splitlines()
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
+          escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
+          print('::error title=Playwright browser diagnostics::' + escaped)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### Playwright browser diagnostics' + chr(10) + chr(10) + '```text' + chr(10) + excerpt + chr(10) + '```' + chr(10))
+          PY
+      - name: Upload browser report and service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: finance-playwright-report
+          path: |
+            frontend/web/playwright-report
+            /tmp/finance-api.log
+            /tmp/finance-web.log
+            /tmp/finance-migration.log
+            /tmp/finance-seed.log
+            /tmp/finance-playwright.log
+          if-no-files-found: ignore
