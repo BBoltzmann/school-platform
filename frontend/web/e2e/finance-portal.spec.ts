@@ -24,7 +24,12 @@ async function signIn(page: import("@playwright/test").Page, email: string, pass
   const consoleErrors: string[] = [];
   page.on("console", msg => { if (msg.type() === "error") consoleErrors.push(msg.text().slice(0, 300)); });
   page.on("pageerror", err => consoleErrors.push(`pageerror: ${String(err).slice(0, 300)}`));
-  page.on("response", response => { if (response.url().includes("/api/auth/login")) consoleErrors.push(`login response: HTTP ${response.status()} ${response.url()}`); });
+  page.on("response", async response => {
+    if (response.url().includes("/api/auth/login")) {
+      const text = await response.text().catch(() => "(body unreadable)");
+      consoleErrors.push(`login response: HTTP ${response.status()} ${text.slice(0, 400)}`);
+    }
+  });
   const failedRequests: string[] = [];
   page.on("requestfailed", request => failedRequests.push(`${request.method()} ${request.url()} :: ${request.failure()?.errorText ?? "unknown"}`));
 
