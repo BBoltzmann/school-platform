@@ -128,7 +128,7 @@ jobs:
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write('### Assessment integration diagnostics\n\n' + details + '\n')
           PY
-      - name: Require both focused tests to execute and pass
+      - name: Require focused tests to execute and pass
         if: always()
         env:
           TEST_OUTCOME: ${{ steps.integration.outcome }}
@@ -141,8 +141,8 @@ jobs:
           root = ET.parse(files[0]).getroot()
           counters = next(e for e in root.iter() if e.tag.endswith('Counters'))
           values = {k: int(v) for k, v in counters.attrib.items()}
-          assert values.get('total') == 2, values
-          assert values.get('passed') == 2, values
+          assert values.get('total', 0) >= 2, values
+          assert values.get('passed') == values.get('total'), values
           assert values.get('notExecuted', 0) == 0, values
           assert values.get('failed', 0) == 0, values
           print('Focused test counters:', values)

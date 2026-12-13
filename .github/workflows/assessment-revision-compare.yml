@@ -1,0 +1,82 @@
+name: Assessment API revision comparison
+
+on:
+  pull_request:
+    paths:
+      - "backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs"
+      - ".github/workflows/assessment-revision-compare.yml"
+
+jobs:
+  current-api-fictional-case:
+    name: Same fictional Digital Technology fixture on current API
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: schoolplatform
+          POSTGRES_PASSWORD: isolated-ci-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U schoolplatform -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=schoolplatform;Password=isolated-ci-password
+      ASSESSMENT_SETUP_EXPECT_OLD: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore current API solution
+        run: dotnet restore backend/SchoolPlatform.sln
+      - name: Run fictional fixture against current API
+        run: |
+          set -o pipefail
+          dotnet test backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj --no-restore -m:1 --filter FullyQualifiedName~AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments 2>&1 | tee /tmp/current-api-fixture.log
+          cat /tmp/current-api-fixture.log >> "$GITHUB_STEP_SUMMARY"
+
+  old-api-fictional-case:
+    name: Same fictional Digital Technology fixture on candidate old API
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: schoolplatform
+          POSTGRES_PASSWORD: isolated-ci-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U schoolplatform -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=schoolplatform;Password=isolated-ci-password
+      ASSESSMENT_SETUP_EXPECT_OLD: "1"
+    steps:
+      - name: Checkout current test source
+        uses: actions/checkout@v4
+      - name: Checkout candidate old API revision
+        uses: actions/checkout@v4
+        with:
+          ref: 84854ebf7509cb91cfa738246441c9b16b767e92
+          path: api-old
+      - name: Overlay the same fictional fixture test
+        run: cp backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs api-old/backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore old API solution
+        run: dotnet restore api-old/backend/SchoolPlatform.sln
+      - name: Run same fixture against old API source
+        run: |
+          set -o pipefail
+          dotnet test api-old/backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj --no-restore -m:1 --filter FullyQualifiedName~AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments 2>&1 | tee /tmp/old-api-fixture.log
+          cat /tmp/old-api-fixture.log >> "$GITHUB_STEP_SUMMARY"
