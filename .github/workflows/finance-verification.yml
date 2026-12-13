@@ -48,9 +48,9 @@ jobs:
       Jwt__Issuer: SchoolPlatform.Api
       Jwt__Audience: SchoolPlatform.Web
       E2E_API_URL: http://127.0.0.1:5221
-      SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
-      TEACHER_INVITE_BASE_URL: http://127.0.0.1:3000
-      E2E_BASE_URL: http://127.0.0.1:3000
+      SCHOOL_PLATFORM_API_URL: http://localhost:5221
+      TEACHER_INVITE_BASE_URL: http://localhost:3000
+      E2E_BASE_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -81,8 +81,8 @@ jobs:
         run: |
           ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://0.0.0.0:5221 dotnet run --project backend/src/SchoolPlatform.Api --no-build > /tmp/finance-api.log 2>&1 &
           for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:5221/health >/dev/null 2>&1; then exit 0; fi
-            if curl -sS http://127.0.0.1:5221/api/tenant/context >/dev/null 2>&1; then exit 0; fi
+            if curl -fsS http://localhost:5221/health >/dev/null 2>&1; then exit 0; fi
+            if curl -sS http://localhost:5221/api/tenant/context >/dev/null 2>&1; then exit 0; fi
             sleep 2
           done
           cat /tmp/finance-api.log
@@ -108,7 +108,7 @@ jobs:
         run: |
           npm run start -- --hostname 0.0.0.0 --port 3000 > /tmp/finance-web.log 2>&1 &
           for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then exit 0; fi
+            if curl -fsS http://localhost:3000/login >/dev/null 2>&1; then exit 0; fi
             sleep 2
           done
           cat /tmp/finance-web.log

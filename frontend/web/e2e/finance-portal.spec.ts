@@ -17,7 +17,7 @@ type Fixture = {
 };
 
 const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e", "finance-fixture.json"), "utf8")) as Fixture;
-const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
+const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 const slug = fixture.tenant;
 
 async function signIn(page: import("@playwright/test").Page, email: string, password: string, portal: "admin" | "staff") {
