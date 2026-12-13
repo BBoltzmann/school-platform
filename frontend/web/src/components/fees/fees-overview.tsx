@@ -286,9 +286,11 @@ export function FeesOverviewWorkspace({
 
           <FeeCollectionsPanel
             collections={overview.collectionsByFeeItem ?? []}
+            breakdownAvailable={Array.isArray(overview.collectionsByFeeItem)}
             totalBilled={overview.totalBilled}
             totalCollected={overview.totalCollected}
             totalOutstanding={overview.totalOutstanding}
+            unallocatedAmount={overview.creditBalance}
           />
 
           <div className="grid gap-6 xl:grid-cols-2">

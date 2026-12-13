@@ -46,7 +46,7 @@ async function signIn(page: import("@playwright/test").Page, email: string, pass
   }
 }
 
-test("finance sidebar entry and direct URL land on Fees Management", async ({ browser }) => {
+test("Finance opens its dashboard while Fees Management remains the billing workspace", async ({ browser }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -54,11 +54,12 @@ test("finance sidebar entry and direct URL land on Fees Management", async ({ br
   await page.goto(`/app/${slug}/dashboard`);
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("link", { name: "Finance", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/app/${slug}/fees-management`));
+  await expect(page).toHaveURL(new RegExp(`/app/${slug}/finance`));
+  await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
+  await expect(page.getByText(/Fee-type collections are allocated payments/)).toBeVisible();
 
   await page.goto(`/app/${slug}/finance`);
-  await expect(page).toHaveURL(new RegExp(`/app/${slug}/fees-management`));
-  await expect(page.getByRole("heading", { name: "Fees Management" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
   await context.close();
 });
 

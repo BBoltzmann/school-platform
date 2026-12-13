@@ -100,5 +100,6 @@ export type FeesOverview = {
   fullyPaidStudents: number;
   topOutstanding: OutstandingStudent[];
   recentPayments: RecentFeePayment[];
-  collectionsByFeeItem: FeeItemCollection[];
+  /** Absent on older API deployments; absent means unavailable, not zero. */
+  collectionsByFeeItem?: FeeItemCollection[];
 };

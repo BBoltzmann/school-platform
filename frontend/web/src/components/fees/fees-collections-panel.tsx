@@ -17,9 +17,11 @@ const headingId = "collections-by-fee-type";
 
 type FeeCollectionsPanelProps = {
   collections: FeeItemCollection[];
+  breakdownAvailable: boolean;
   totalBilled: number;
   totalCollected: number;
   totalOutstanding: number;
+  unallocatedAmount: number;
 };
 
 /**
@@ -29,14 +31,17 @@ type FeeCollectionsPanelProps = {
  */
 export function FeeCollectionsPanel({
   collections,
+  breakdownAvailable,
   totalBilled,
   totalCollected,
   totalOutstanding,
+  unallocatedAmount,
 }: FeeCollectionsPanelProps) {
   const totalCollectedSum = collections.reduce(
     (sum, item) => sum + item.totalCollected,
     0
   );
+  const totalCashReceived = totalCollectedSum + unallocatedAmount;
 
   const totalBilledSum = collections.reduce(
     (sum, item) => sum + item.totalBilled,
@@ -48,12 +53,17 @@ export function FeeCollectionsPanel({
     0
   );
 
-  const donutSlices = collections
-    .filter(item => item.totalCollected > 0)
-    .map(item => ({
-      label: item.feeItemName,
-      value: item.totalCollected,
-    }));
+  const donutSlices = [
+    ...collections
+      .filter(item => item.totalCollected > 0)
+      .map(item => ({
+        label: item.feeItemName,
+        value: item.totalCollected,
+      })),
+    ...(unallocatedAmount > 0
+      ? [{ label: "Unallocated", value: unallocatedAmount }]
+      : []),
+  ];
 
   const chartGroups = collections.map(item => ({
     label: item.feeItemName,
@@ -76,13 +86,16 @@ export function FeeCollectionsPanel({
           </h2>
 
           <p className="mt-1 text-xs text-muted-foreground">
-            Where collections and outstanding balances sit across fee
-            types.
+            Fee-type collections are allocated payments; unallocated cash is shown separately.
           </p>
         </div>
       </div>
 
-      {collections.length === 0 ? (
+      {!breakdownAvailable ? (
+        <div role="status" className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+          Fee-type breakdown unavailable. The overview totals remain available; refresh after the finance API is updated to see collections by fee type.
+        </div>
+      ) : collections.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
           No fee charges yet. Collections by fee type appear once student
           charges exist.
@@ -115,8 +128,8 @@ export function FeeCollectionsPanel({
               <ul className="w-full space-y-1.5" aria-label="Fee type collection shares">
                 {collections.map((item, index) => {
                   const share =
-                    totalCollectedSum > 0
-                      ? (item.totalCollected / totalCollectedSum) * 100
+                    totalCashReceived > 0
+                      ? (item.totalCollected / totalCashReceived) * 100
                       : 0;
 
                   return (
@@ -146,6 +159,17 @@ export function FeeCollectionsPanel({
                     </li>
                   );
                 })}
+                {unallocatedAmount > 0 && (
+                  <li className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1 text-xs">
+                    <span className="font-medium">Unallocated cash</span>
+                    <span className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrencyShared(unallocatedAmount)}
+                      <span className="ml-1.5 text-muted-foreground">
+                        {formatPercentShared((unallocatedAmount / totalCashReceived) * 100)}
+                      </span>
+                    </span>
+                  </li>
+                )}
               </ul>
             </div>
 
@@ -161,12 +185,12 @@ export function FeeCollectionsPanel({
 
               <GroupedBarChart
                 title="Outstanding balance by fee type"
-                description="Grouped bars comparing billed, collected and outstanding amounts for each fee type."
+                description="Grouped bars compare billed amounts, payments allocated to billed fees, and outstanding balances for each fee type. Unallocated cash is reported separately above."
                 groups={chartGroups}
               />
 
               <GroupedBarLegend
-                description="Legend: Billed, Collected, Outstanding"
+                description="Legend: Billed, Allocated collected, Outstanding"
               />
             </div>
           </div>
@@ -188,7 +212,7 @@ export function FeeCollectionsPanel({
                     Billed
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
-                    Collected
+                    Allocated collected
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
                     Outstanding
