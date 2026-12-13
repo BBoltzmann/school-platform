@@ -43,7 +43,8 @@ public sealed class OneTimeCodeResetTests
         Assert.Empty(factory.Email.Messages);
         var sent = factory.Email.OneTimeCodes[0];
         Assert.Equal(AuthenticationFactory.AdminEmail, sent.Email);
-        Assert.Match(@"^[0-9]{6}$", sent.Code);
+        Assert.Equal(6, sent.Code.Length);
+        Assert.All(sent.Code, c => Assert.True(char.IsAsciiDigit(c)));
         Assert.Equal("Antioch Royal College", sent.SchoolName);
         using var scope = factory.Services.CreateScope();
         var token = await scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>().PasswordResetTokens.SingleAsync();
