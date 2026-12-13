@@ -40,12 +40,16 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await expect(jss2Card).not.toContainText("E2E-J1");
 
   console.info("[staff-e2e] opening assessments workspace");
-  await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`);
+  await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  console.info(`[staff-e2e] assessment document loaded url=${page.url()}`);
   // The shared Field component currently renders adjacent text labels without htmlFor bindings.
   // Assert the visible class/subject selects by their stable ordering after term selection.
   await expect(page.locator("select").nth(1)).toHaveValue(fixture.class1);
   await expect(page.locator("select").nth(2)).toHaveValue(fixture.subject);
-  await page.getByRole("button", { name: "Add Assessment" }).click();
+  const addAssessment = page.getByRole("button", { name: "Add Assessment" });
+  console.info(`[staff-e2e] assessment controls ready; buttonCount=${await addAssessment.count()} disabled=${await addAssessment.isDisabled()} alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())}`);
+  await expect(addAssessment).toBeEnabled();
+  await addAssessment.click();
   await page.getByPlaceholder("e.g. Test 1").fill("Browser Persistence Test");
   await page.getByLabel("Maximum Score").fill("20");
   await page.getByLabel("Weight (%)").fill("20");
