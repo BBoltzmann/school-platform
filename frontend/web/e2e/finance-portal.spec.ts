@@ -139,7 +139,7 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await page.getByRole("link", { name: "Finance", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/app/${slug}/finance`));
   await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
-  await expect(page.getByText(/Fee-type collections are allocated payments/)).toBeVisible();
+  await expect(page.getByText(/Fee-type collections are payments allocated to charges/)).toBeVisible();
   await expect(page.getByRole("figure", { name: /Collections by fee type breakdown/ })).toBeVisible();
   await expect(page.getByRole("figure", { name: /Outstanding balance by fee type/ }).first()).toBeVisible();
   await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
