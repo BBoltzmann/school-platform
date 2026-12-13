@@ -323,8 +323,9 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await definitionRow.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Edit fixed amount").fill("20000");
   console.info("[finance-e2e] submitting discount definition update");
-  page.once("dialog", dialog => void dialog.accept());
   await definitionRow.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert")).toContainText("Confirm updating Browser Discount to 20,000");
+  await definitionRow.getByRole("button", { name: "Confirm discount update" }).click();
   console.info(`[finance-e2e] update click returned; responses=${JSON.stringify(editResponses)}`);
   await expect(page.getByText("Discount definition updated. Previously applied amounts are unchanged.")).toBeVisible();
   await expect(definitionRow).toContainText("20,000");
