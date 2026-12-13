@@ -54,6 +54,8 @@ session=$(post /api/academics/sessions '{"name":"Finance Session 2026","startDat
 session_id=$(jq -er .id <<<"$session")
 term=$(post /api/academics/terms '{"academicSessionId":"'"$session_id"'","name":"Finance Term 1","startDate":"2026-01-01","endDate":"2030-12-31","sortOrder":1}' "$admin_token")
 term_id=$(jq -er .id <<<"$term")
+term_two=$(post /api/academics/terms '{"academicSessionId":"'"$session_id"'","name":"Finance Term 2","startDate":"2026-06-01","endDate":"2030-12-31","sortOrder":2}' "$admin_token")
+term_two_id=$(jq -er .id <<<"$term_two")
 level=$(post /api/academics/levels '{"name":"Junior Secondary","category":"Secondary","sortOrder":1}' "$admin_token")
 level_id=$(jq -er .id <<<"$level")
 class=$(post /api/academics/classes '{"campusId":"'"$campus_id"'","academicLevelId":"'"$level_id"'","name":"Finance JSS 1"}' "$admin_token")
@@ -74,16 +76,18 @@ sports=$(post /api/fees/items '{"name":"Sports","code":"SPO","description":"Spor
 sports_id=$(jq -er .id <<<"$sports")
 
 # Charges
-post /api/fees/students/$ada_id/charges '{"academicTermId":"'"$term_id"'","feeItemId":"'"$tuition_id"'","description":"Tuition","amount":120000}' "$admin_token" >/dev/null
+post /api/fees/students/$ada_id/charges '{"academicTermId":"'"$term_id"'","feeItemId":"'"$tuition_id"'","description":"Tuition","amount":120000.25}' "$admin_token" >/dev/null
 post /api/fees/students/$ada_id/charges '{"academicTermId":"'"$term_id"'","feeItemId":"'"$sports_id"'","description":"Sports","amount":40000}' "$admin_token" >/dev/null
 post /api/fees/students/$ayo_id/charges '{"academicTermId":"'"$term_id"'","feeItemId":"'"$tuition_id"'","description":"Tuition","amount":100000}' "$admin_token" >/dev/null
 
 # Payments: Ada partial (90k), Ada 50k then void (reversal), Ayo overpayment (140k, 40k unallocated)
-payment_ada=$(post /api/fees/students/$ada_id/payments '{"academicTermId":"'"$term_id"'","amount":90000,"paymentMethod":"Cash","reference":"FIN-PAY-1","notes":null}' "$admin_token")
+payment_ada=$(post /api/fees/students/$ada_id/payments '{"academicTermId":"'"$term_id"'","amount":90000.10,"paymentMethod":"Cash","reference":"FIN-PAY-1","notes":null}' "$admin_token")
 void_payment=$(post /api/fees/students/$ada_id/payments '{"academicTermId":"'"$term_id"'","amount":50000,"paymentMethod":"Card","reference":"FIN-PAY-VOID","notes":null}' "$admin_token")
 void_id=$(jq -er .id <<<"$void_payment")
 post /api/fees/students/$ada_id/payments/$void_id/void '{"reason":"Fictional test reversal"}' "$admin_token" >/dev/null
 payment_ayo=$(post /api/fees/students/$ayo_id/payments '{"academicTermId":"'"$term_id"'","amount":140000,"paymentMethod":"Transfer","reference":"FIN-PAY-2","notes":null}' "$admin_token")
+# A separate term's credit must not be included in Term 1's unallocated total.
+post /api/fees/students/$ayo_id/payments '{"academicTermId":"'"$term_two_id"'","amount":12.34,"paymentMethod":"Cash","reference":"FIN-PAY-TERM-2","notes":null}' "$admin_token" >/dev/null
 
 # Seeded discount applied to Ada
 discount=$(post /api/fees/discounts '{"name":"Staff Discount","description":"Fictional staff discount","defaultAmount":15000}' "$admin_token")
@@ -114,7 +118,9 @@ cat > frontend/web/e2e/finance-fixture.json <<JSON
   "adminEmail": "$ADMIN",
   "sessionId": "$session_id",
   "termId": "$term_id",
+  "termTwoId": "$term_two_id",
   "termName": "Finance Term 1",
+  "termTwoName": "Finance Term 2",
   "students": {
     "ada": { "id": "$ada_id", "name": "Ada Lovelace", "admissionNumber": "FIN-A-1", "className": "Finance JSS 1" },
     "ayo": { "id": "$ayo_id", "name": "Ayo Obi", "admissionNumber": "FIN-A-2", "className": "Finance JSS 1" }
@@ -124,17 +130,18 @@ cat > frontend/web/e2e/finance-fixture.json <<JSON
     "sports": { "id": "$sports_id", "name": "Sports" }
   },
   "expected": {
-    "feesBilled": 260000,
-    "paymentsReceived": 230000,
-    "paymentsApplied": 190000,
+    "feesBilled": 260000.25,
+    "paymentsReceived": 230000.10,
+    "paymentsApplied": 190000.10,
     "unallocatedCredit": 40000,
-    "grossOutstanding": 70000,
-    "netFeesDue": 60000,
+    "grossOutstanding": 70000.15,
+    "netFeesDue": 60000.15,
     "discountsApplied": 15000,
     "adjustmentsDebit": 5000,
     "adjustmentsCredit": 3000,
+    "termTwoPaymentsReceived": 12.34,
     "byFeeType": {
-      "tuition": { "billed": 220000, "applied": 190000, "outstanding": 30000 },
+      "tuition": { "billed": 220000.25, "applied": 190000.10, "outstanding": 30000.15 },
       "sports": { "billed": 40000, "applied": 0, "outstanding": 40000 }
     }
   }

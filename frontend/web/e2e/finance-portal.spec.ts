@@ -10,6 +10,8 @@ type Fixture = {
   teacherPassword: string;
   sessionId: string;
   termId: string;
+  termTwoId: string;
+  termTwoName: string;
   students: {
     ada: { id: string; name: string; admissionNumber: string };
     ayo: { id: string; name: string; admissionNumber: string };
@@ -57,6 +59,39 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await expect(page).toHaveURL(new RegExp(`/app/${slug}/finance`));
   await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
   await expect(page.getByText(/Fee-type collections are allocated payments/)).toBeVisible();
+  await expect(page.getByRole("figure", { name: /Collections by fee type breakdown/ })).toBeVisible();
+  await expect(page.getByRole("figure", { name: /Outstanding balance by fee type/ })).toBeVisible();
+  await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
+  await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
+  await expect(page.getByText(/60,000\.15/).first()).toBeVisible();
+  await expect(page.getByText("Unallocated cash")).toBeVisible();
+  await expect(page.getByText(/40,000\.00/).first()).toBeVisible();
+  const tuitionRow = page.getByRole("row").filter({ hasText: "Tuition" });
+  await expect(tuitionRow).toContainText("220,000.25");
+  await expect(tuitionRow).toContainText("190,000.10");
+  await expect(tuitionRow).toContainText("30,000.15");
+  await expect(page.getByText(/Account-level discounts, adjustments and credits/)).toBeVisible();
+  await expect(page.getByText(/10,000\.00/).first()).toBeVisible();
+
+  // Term 2 carries its own fictional payment. Term 1's cash and credit figures must not include it.
+  const termFilter = page.getByLabel("Academic Term");
+  await termFilter.selectOption({ label: fixture.termTwoName });
+  await expect(page.getByText(/12\.34/).first()).toBeVisible();
+  await expect(page.getByText(/40,000\.00/)).toHaveCount(0);
+  await termFilter.selectOption({ label: fixture.termName });
+  await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
+
+  await page.route("**/api/fees/overview*", async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    delete payload.collectionsByFeeItem;
+    await route.fulfill({ response, json: payload });
+  });
+  await page.goto(`/app/${slug}/finance`);
+  await expect(page.getByText("Fee-type breakdown unavailable.")).toBeVisible();
+  await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
+  await expect(page.getByText(/60,000\.15/).first()).toBeVisible();
+  await page.unrouteAll();
 
   await page.goto(`/app/${slug}/finance`);
   await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();

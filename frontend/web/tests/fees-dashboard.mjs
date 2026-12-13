@@ -13,6 +13,14 @@ test("overview page renders the collections panel with the top-outstanding grid"
   assert.match(page, /RecentPayments/);
 });
 
+test("missing collections breakdown is unavailable, not presented as zero", () => {
+  const overview = read("components/fees/fees-overview.tsx");
+  const panel = read("components/fees/fees-collections-panel.tsx");
+  assert.match(overview, /Array\.isArray\(overview\.collectionsByFeeItem\)/);
+  assert.match(panel, /!breakdownAvailable/);
+  assert.match(panel, /Fee-type breakdown unavailable/);
+});
+
 test("collections panel carries accessible charts and an exact-amounts table", () => {
   const panel = read("components/fees/fees-collections-panel.tsx");
   // accessible section heading tied to its aria-labelledby
@@ -55,6 +63,7 @@ test("grouped bar chart is an accessible SVG with a baseline and per-bar titles"
 test("naira formatting helper matches the workspace conventions", () => {
   const format = read("components/fees/fees-format.ts");
   assert.match(format, /currency: "NGN"/);
-  assert.match(format, /maximumFractionDigits: 0/);
+  assert.match(format, /minimumFractionDigits: 2/);
+  assert.match(format, /maximumFractionDigits: 2/);
   assert.match(format, /FEE_TYPE_PALETTE/);
 });

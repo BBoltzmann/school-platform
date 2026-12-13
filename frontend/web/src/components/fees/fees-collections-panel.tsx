@@ -52,6 +52,7 @@ export function FeeCollectionsPanel({
     (sum, item) => sum + item.totalOutstanding,
     0
   );
+  const accountLevelReconciliation = totalOutstanding - totalOutstandingSum;
 
   const donutSlices = [
     ...collections
@@ -95,7 +96,7 @@ export function FeeCollectionsPanel({
         <div role="status" className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
           Fee-type breakdown unavailable. The overview totals remain available; refresh after the finance API is updated to see collections by fee type.
         </div>
-      ) : collections.length === 0 ? (
+      ) : collections.length === 0 && unallocatedAmount <= 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
           No fee charges yet. Collections by fee type appear once student
           charges exist.
@@ -183,11 +184,17 @@ export function FeeCollectionsPanel({
                 Outstanding by Fee Type
               </div>
 
-              <GroupedBarChart
-                title="Outstanding balance by fee type"
-                description="Grouped bars compare billed amounts, payments allocated to billed fees, and outstanding balances for each fee type. Unallocated cash is reported separately above."
-                groups={chartGroups}
-              />
+              {chartGroups.length > 0 ? (
+                <GroupedBarChart
+                  title="Outstanding balance by fee type"
+                  description="Grouped bars compare billed amounts, payments allocated to billed fees, and fee-level balances before student-level discounts and adjustments. Unallocated cash is reported separately above; account-level balance effects are reconciled in the table."
+                  groups={chartGroups}
+                />
+              ) : (
+                <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+                  No fees are billed in this term; the cash received is unallocated.
+                </p>
+              )}
 
               <GroupedBarLegend
                 description="Legend: Billed, Allocated collected, Outstanding"
@@ -250,6 +257,17 @@ export function FeeCollectionsPanel({
                   </tr>
                 ))}
 
+                {Math.abs(accountLevelReconciliation) > 0.0001 && (
+                  <tr className="bg-muted/20">
+                    <td className="px-4 py-3 text-muted-foreground" colSpan={3}>
+                      Account-level discounts, adjustments and credits (not attributed to a fee type)
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {formatCurrencyShared(accountLevelReconciliation)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-muted-foreground">—</td>
+                  </tr>
+                )}
                 <tr className="border-t-2 bg-muted/30 font-semibold">
                   <td className="px-4 py-3">Total</td>
                   <td className="px-4 py-3 text-right tabular-nums">
@@ -258,11 +276,7 @@ export function FeeCollectionsPanel({
                     )}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatCurrencyShared(
-                      totalCollected > 0
-                        ? totalCollected
-                        : totalCollectedSum
-                    )}
+                    {formatCurrencyShared(totalCollectedSum)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {formatCurrencyShared(
