@@ -98,18 +98,6 @@ export function OutstandingFeesWorkspace({
     void load();
   }, [academicTermId, load]);
 
-  const total =
-    rows.filter(row => {
-      const student = setup.students.find(item => item.id === row.studentId);
-      const query = search.trim().toLowerCase();
-      return (!query || row.studentName.toLowerCase().includes(query) || row.admissionNumber.toLowerCase().includes(query)) &&
-        (!classFilter || student?.className === classFilter);
-    }).reduce(
-      (sum, row) =>
-        sum +
-        row.outstandingBalance,
-      0
-    );
   const classOptions = Array.from(new Set(
     setup.students.map(student => student.className).filter((value): value is string => Boolean(value))
   )).sort();
@@ -119,6 +107,13 @@ export function OutstandingFeesWorkspace({
     return (!query || row.studentName.toLowerCase().includes(query) || row.admissionNumber.toLowerCase().includes(query)) &&
       (!classFilter || student?.className === classFilter);
   });
+  const filtersActive = Boolean(search.trim() || classFilter);
+  const total = filteredRows.reduce(
+    (sum, row) =>
+      sum +
+      row.outstandingBalance,
+    0
+  );
 
   return (
     <section className="overflow-hidden rounded-xl border bg-card">
@@ -152,7 +147,7 @@ export function OutstandingFeesWorkspace({
 
       <div className="border-b bg-muted/20 p-5">
         <div className="text-xs text-muted-foreground">
-          Total Outstanding
+          {filtersActive ? "Filtered total outstanding" : "Total Outstanding"}
         </div>
 
         <div className="mt-2 text-2xl font-bold">
