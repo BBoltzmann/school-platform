@@ -69,7 +69,10 @@ public sealed class AdminPasswordRecoveryTests
         var database = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
         var audit = await database.AuditLogs.SingleAsync(x => x.Action == "staff.password.recovery.requested");
         Assert.Equal(staffId, audit.EntityId);
-        Assert.Contains("\"instructionsSent\":true", audit.NewValuesJson);
+        // jsonb columns are normalized by the database; parse and assert the values.
+        var json = System.Text.Json.JsonDocument.Parse(audit.NewValuesJson!).RootElement;
+        Assert.True(json.GetProperty("instructionsSent").GetBoolean());
+        Assert.Equal("sent", json.GetProperty("outcome").GetString());
         Assert.DoesNotContain(factory.Email.OneTimeCodes[0].Code, audit.NewValuesJson!);
         Assert.DoesNotContain(expectedEmail, audit.NewValuesJson!);
         Assert.DoesNotContain("Staff-password", audit.NewValuesJson!);
