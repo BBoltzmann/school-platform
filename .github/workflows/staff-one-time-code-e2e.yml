@@ -84,8 +84,13 @@ jobs:
       - name: Apply migrations to the disposable PostgreSQL
         run: |
           set -o pipefail
-          dotnet ef database update --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api --no-build 2>&1 | tee /tmp/e2e-migration.log
-          tail -n 20 /tmp/e2e-migration.log >> "$GITHUB_STEP_SUMMARY"
+          dotnet ef database update --connection "$ConnectionStrings__DefaultConnection" --project backend/src/SchoolPlatform.Infrastructure --startup-project backend/src/SchoolPlatform.Api 2>&1 | tee /tmp/e2e-migration.log
+          code=${PIPESTATUS[0]}
+          tail -n 20 /tmp/e2e-migration.log >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Migration step failed::$(tail -c 1000 /tmp/e2e-migration.log | tr '\n' ' ' | head -c 3000)"
+          fi
+          exit "$code"
 
       - name: Start the real ASP.NET API
         run: |
