@@ -135,7 +135,7 @@ public sealed class OneTimeCodeResetTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await Login(client, AuthenticationFactory.OldPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Login(client, AuthenticationFactory.NewPassword)).StatusCode);
         using var scope = factory.Services.CreateScope();
-        using var token = await scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>().PasswordResetTokens.SingleAsync();
+        var token = await scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>().PasswordResetTokens.SingleAsync();
         Assert.NotNull(token.UsedAtUtc);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(ResetEndpoint,
             new OneTimeCodeResetRequest(AuthenticationFactory.AdminEmail, "antioch-college", code, AuthenticationFactory.OldPassword))).StatusCode);
