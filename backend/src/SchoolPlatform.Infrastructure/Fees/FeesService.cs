@@ -1593,11 +1593,50 @@ public sealed class FeesService : IFeesService
                 .Select(x => new
                 {
                     x.StudentId,
+                    x.FeeItemId,
                     x.Amount,
                     x.AmountPaid
                 })
                 .ToListAsync(
                     cancellationToken);
+
+        var feeItemNames =
+            await _database.FeeItems
+                .AsNoTracking()
+                .Where(x =>
+                    x.TenantId == tenantId)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.Name
+                })
+                .ToDictionaryAsync(
+                    x => x.Id,
+                    x => x.Name,
+                    cancellationToken);
+
+        var collectionsByFeeItem =
+            charges
+                .GroupBy(x => x.FeeItemId)
+                .OrderByDescending(group =>
+                    group.Sum(x => x.Amount))
+                .Select(group =>
+                {
+                    var billed =
+                        group.Sum(x => x.Amount);
+
+                    var paid =
+                        group.Sum(x => x.AmountPaid);
+
+                    return new FeeItemCollectionResult(
+                        group.Key,
+                        feeItemNames.GetValueOrDefault(group.Key) ??
+                            "Unknown fee item",
+                        billed,
+                        paid,
+                        Math.Max(billed - paid, 0m));
+                })
+                .ToList();
 
         var totalBilled =
             charges.Sum(x =>
@@ -1805,7 +1844,8 @@ public sealed class FeesService : IFeesService
             studentsOwing,
             fullyPaidStudents,
             topOutstanding,
-            paymentResults);
+            paymentResults,
+            collectionsByFeeItem);
     }
 
     private async Task<Guid> GetCurrentSessionIdAsync(

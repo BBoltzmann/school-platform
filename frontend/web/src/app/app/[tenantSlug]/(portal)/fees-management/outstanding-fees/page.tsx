@@ -1,6 +1,7 @@
 import { FeesPageHeader } from "@/components/fees/fees-page-header";
 import { OutstandingFeesWorkspace } from "@/components/fees/outstanding-fees-workspace";
 import { getFeesSetup } from "@/lib/api/fees";
+import { requireFinanceAccess } from "@/lib/auth/finance-access";
 
 type PageProps = {
   params: Promise<{
@@ -14,6 +15,8 @@ export default async function OutstandingFeesPage({
   const {
     tenantSlug,
   } = await params;
+
+  await requireFinanceAccess(tenantSlug);
 
   const setup =
     await getFeesSetup();

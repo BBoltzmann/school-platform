@@ -1,5 +1,12 @@
 namespace SchoolPlatform.Application.Fees;
 
+public sealed record FeeItemCollectionResult(
+    Guid FeeItemId,
+    string FeeItemName,
+    decimal TotalBilled,
+    decimal TotalCollected,
+    decimal TotalOutstanding);
+
 public sealed record FeesOverviewResult(
     Guid AcademicTermId,
     decimal TotalBilled,
@@ -11,7 +18,8 @@ public sealed record FeesOverviewResult(
     int StudentsOwing,
     int FullyPaidStudents,
     IReadOnlyCollection<OutstandingStudentResult> TopOutstanding,
-    IReadOnlyCollection<RecentFeePaymentResult> RecentPayments);
+    IReadOnlyCollection<RecentFeePaymentResult> RecentPayments,
+    IReadOnlyCollection<FeeItemCollectionResult> CollectionsByFeeItem);
 
 public sealed record RecentFeePaymentResult(
     Guid PaymentId,
