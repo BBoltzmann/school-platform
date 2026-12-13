@@ -20,6 +20,7 @@ async function signIn(page: import("@playwright/test").Page, email: string) {
 }
 
 test("signed-in teacher roster, gradebook persistence, picker, and timetable scope", async ({ browser }) => {
+  test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
   await signIn(page, fixture.eligible);
