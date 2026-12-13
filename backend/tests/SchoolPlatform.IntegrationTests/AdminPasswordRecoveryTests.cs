@@ -25,26 +25,28 @@ public sealed class AdminPasswordRecoveryTests
         return client;
     }
 
-    private static async Task<Guid> CreateStaffAndUserAsync(
+    private static async Task<(Guid StaffId, string UserEmail)> CreateStaffAndUserAsync(
         AuthenticationFactory factory,
         bool linkUser,
-        string? staffEmail = "staff-member@example.test",
+        string? staffEmail = null,
         bool isTeachingStaff = true)
     {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var email = staffEmail ?? $"staff-member-{suffix}@example.test";
         using var scope = factory.Services.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
         var tenantId = await database.Tenants.Where(x => x.Slug == "antioch-college").Select(x => x.Id).SingleAsync();
         var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
-        var user = new User(staffEmail ?? "unassigned-member@example.test", "Test", "Teacher");
+        var user = new User(email, "Test", "Teacher");
         user.SetPasswordHash(hasher.HashPassword(user, "Staff-password-123"));
         database.Users.Add(user);
         database.TenantMemberships.Add(new TenantMembership(tenantId, user.Id));
-        var staff = new StaffMember(tenantId, "T/900", "Test", null, "Teacher", "Female", null,
-            staffEmail, "08000000000", null, new DateOnly(2026, 1, 1), "Teacher", null, "Full-time", isTeachingStaff);
+        var staff = new StaffMember(tenantId, $"T/90{suffix}", "Test", null, "Teacher", "Female", null,
+            email, "08000000000", null, new DateOnly(2026, 1, 1), "Teacher", null, "Full-time", isTeachingStaff);
         if (linkUser) staff.LinkUser(user.Id);
         database.StaffMembers.Add(staff);
         await database.SaveChangesAsync();
-        return staff.Id;
+        return (staff.Id, email);
     }
 
     [Fact]
@@ -53,14 +55,14 @@ public sealed class AdminPasswordRecoveryTests
         using var factory = new AuthenticationFactory();
         var client = await factory.InitializeAsync();
         await LoginAsAdmin(factory, client);
-        var staffId = await CreateStaffAndUserAsync(factory, linkUser: true);
+        var (staffId, expectedEmail) = await CreateStaffAndUserAsync(factory, linkUser: true);
 
         var response = await client.PostAsJsonAsync($"/api/staff/{staffId}{Endpoint}", new { });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = await response.Content.ReadFromJsonAsync<RecoveryResult>();
         Assert.Equal("sent", result!.Status);
         Assert.Single(factory.Email.OneTimeCodes);
-        Assert.Equal("staff-member@example.test", factory.Email.OneTimeCodes[0].Email);
+        Assert.Equal(expectedEmail, factory.Email.OneTimeCodes[0].Email);
         Assert.Equal(6, factory.Email.OneTimeCodes[0].Code.Length);
 
         using var scope = factory.Services.CreateScope();
@@ -69,7 +71,7 @@ public sealed class AdminPasswordRecoveryTests
         Assert.Equal(staffId, audit.EntityId);
         Assert.Contains("\"instructionsSent\":true", audit.NewValuesJson);
         Assert.DoesNotContain(factory.Email.OneTimeCodes[0].Code, audit.NewValuesJson!);
-        Assert.DoesNotContain("staff-member@example.test", audit.NewValuesJson!);
+        Assert.DoesNotContain(expectedEmail, audit.NewValuesJson!);
         Assert.DoesNotContain("Staff-password", audit.NewValuesJson!);
         Assert.True(audit.UserId is not null);
     }
@@ -80,7 +82,7 @@ public sealed class AdminPasswordRecoveryTests
         using var factory = new AuthenticationFactory();
         var client = await factory.InitializeAsync();
         await LoginAsAdmin(factory, client);
-        var staffId = await CreateStaffAndUserAsync(factory, linkUser: true);
+        var (staffId, _) = await CreateStaffAndUserAsync(factory, linkUser: true);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync($"/api/staff/{staffId}{Endpoint}", new { })).StatusCode);
         var cooldown = await client.PostAsJsonAsync($"/api/staff/{staffId}{Endpoint}", new { });
         Assert.Equal(HttpStatusCode.TooManyRequests, cooldown.StatusCode);
@@ -96,14 +98,14 @@ public sealed class AdminPasswordRecoveryTests
         var client = await factory.InitializeAsync();
         await LoginAsAdmin(factory, client);
 
-        var teacherStaffId = await CreateStaffAndUserAsync(factory, linkUser: false, isTeachingStaff: true);
+        var (teacherStaffId, _) = await CreateStaffAndUserAsync(factory, linkUser: false, isTeachingStaff: true);
         var teacherResponse = await client.PostAsJsonAsync($"/api/staff/{teacherStaffId}{Endpoint}", new { });
         Assert.Equal(HttpStatusCode.BadRequest, teacherResponse.StatusCode);
         var teacherBody = await teacherResponse.Content.ReadFromJsonAsync<RecoveryResult>();
         Assert.Equal("not_eligible", teacherBody!.Status);
         Assert.Contains("invitation", teacherBody.Message);
 
-        var nonTeachingStaffId = await CreateStaffAndUserAsync(factory, linkUser: false, isTeachingStaff: false,
+        var (nonTeachingStaffId, _) = await CreateStaffAndUserAsync(factory, linkUser: false, isTeachingStaff: false,
             staffEmail: "office-staff@example.test");
         var nonTeachingResponse = await client.PostAsJsonAsync($"/api/staff/{nonTeachingStaffId}{Endpoint}", new { });
         Assert.Equal(HttpStatusCode.BadRequest, nonTeachingResponse.StatusCode);
@@ -128,7 +130,7 @@ public sealed class AdminPasswordRecoveryTests
         user.Deactivate();
         database.Users.Add(user);
         database.TenantMemberships.Add(new TenantMembership(tenantId, user.Id));
-        var staff = new StaffMember(tenantId, "T/901", "Test", null, "Teacher", "Female", null,
+        var staff = new StaffMember(tenantId, $"T/901-{Guid.NewGuid().ToString("N")[..6]}", "Test", null, "Teacher", "Female", null,
             "inactive-staff@example.test", "08000000000", null, new DateOnly(2026, 1, 1), "Teacher", null, "Full-time", true);
         staff.LinkUser(user.Id);
         database.StaffMembers.Add(staff);
@@ -146,7 +148,7 @@ public sealed class AdminPasswordRecoveryTests
     {
         using var factory = new AuthenticationFactory();
         var client = await factory.InitializeAsync();
-        var staffId = await CreateStaffAndUserAsync(factory, linkUser: true);
+        var (staffId, _) = await CreateStaffAndUserAsync(factory, linkUser: true);
 
         // Bootstrap a second school and log in as its administrator.
         using var scope = factory.Services.CreateScope();
@@ -166,7 +168,7 @@ public sealed class AdminPasswordRecoveryTests
     {
         using var factory = new AuthenticationFactory();
         var client = await factory.InitializeAsync();
-        var staffId = await CreateStaffAndUserAsync(factory, linkUser: true);
+        var (staffId, _) = await CreateStaffAndUserAsync(factory, linkUser: true);
         var response = await client.PostAsJsonAsync($"/api/staff/{staffId}{Endpoint}", new { });
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
