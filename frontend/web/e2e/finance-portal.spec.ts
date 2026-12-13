@@ -168,7 +168,7 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await sessionFilter.selectOption(fixture.pastSessionId);
   await expect(termFilter).toHaveValue(fixture.pastTermId);
   const configuredContext = await page.evaluate(async () => {
-    const response = await fetch("/api/fees/setup");
+    const response = await fetch("/api/academics/setup");
     return response.json();
   });
   expect(configuredContext.currentSession.id).toBe(fixture.sessionId);
