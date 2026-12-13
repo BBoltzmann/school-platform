@@ -8,9 +8,9 @@ const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind
 const compiled = { exports: {} };
 new Function("require", "module", "exports", js)(createRequire(import.meta.url), compiled, compiled.exports);
 const resolve = compiled.exports.resolveTeacherAssessmentSelection;
-const setup = { classes: [{ id: "jss1" }, { id: "jss2" }], subjects: [{ id: "dp" }, { id: "dt" }, { id: "math" }] };
-const allowed = [{ classGroupId: "jss1", subjectId: "dp" }, { classGroupId: "jss1", subjectId: "dt" }, { classGroupId: "jss2", subjectId: "math" }];
-test("JSS 1 Data Processing and JSS 2 Mathematics select their exact returned pairs", () => {
+const setup = { classes: [{ id: "jss1" }, { id: "jss2" }], subjects: [{ id: "dt" }, { id: "english" }, { id: "math" }] };
+const allowed = [{ classGroupId: "jss1", subjectId: "dt" }, { classGroupId: "jss1", subjectId: "english" }, { classGroupId: "jss2", subjectId: "dt" }];
+test("JSS 1 and JSS 2 Digital Technology select their exact returned pairs", () => {
   for (const pair of allowed) assert.deepEqual(resolve(pair, allowed, setup), { kind: "selected", pair });
 });
 test("the assessment subject dropdown filters by the exact active class-subject pair", () => {

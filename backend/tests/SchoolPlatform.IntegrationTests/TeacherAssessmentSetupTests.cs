@@ -75,11 +75,11 @@ public sealed class TeacherAssessmentSetupTests
     }
 
     [Fact]
-    public async Task AdminSeesOnlyOfferedPairsWhileTeacherSeesAssignmentsAndJss2Control()
+    public async Task AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments()
     {
         using var factory = new AuthenticationFactory();
         using var client = await factory.InitializeAsync(seed: false);
-        Guid staffId, jss1GapId, jss1OfferedId, jss2Id, dataProcessingId, digitalTechnologyId, mathId, termId, studentId;
+        Guid staffId, jss1GapId, jss1OfferedId, jss2Id, digitalTechnologyId, englishId, termId, studentId;
         using (var scope = factory.Services.CreateScope())
         {
             var bootstrap = scope.ServiceProvider.GetRequiredService<ISchoolBootstrapService>();
@@ -96,25 +96,24 @@ public sealed class TeacherAssessmentSetupTests
             jss1Gap.SetSubjectOfferingMode(true);
             jss1Offered.SetSubjectOfferingMode(true);
             jss2.SetSubjectOfferingMode(true);
-            var dataProcessing = new Subject(tenantId, "Data Processing", "DP", "Elective");
-            var digitalTechnology = new Subject(tenantId, "Digital Technology", "DT", "Elective");
-            var math = new Subject(tenantId, "Mathematics", "MATH", "Core");
+            var digitalTechnology = new Subject(tenantId, "Digital Technology", "DT-E2E", "Elective");
+            var english = new Subject(tenantId, "English Studies", "ENG-E2E", "Core");
             var teacherStaff = new StaffMember(tenantId, "T001", "Ada", null, "Teacher", "Female", null, "teacher@example.test", "08000000000", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
             var student = new Student(tenantId, "FICTIONAL001", "Fictional", null, "Learner", new DateOnly(2010, 1, 1), "Female", new DateOnly(2025, 1, 1), null, null);
-            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, dataProcessing, digitalTechnology, math, teacherStaff, student);
-            // Case A: assignment exists, but the selected class has no matching offering.
-            db.TeachingAssignments.Add(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Gap.Id, dataProcessing.Id));
-            // Case B: the assignment and offering both exist. Digital Technology
-            // is an offered subject without a teacher assignment.
-            db.ClassSubjects.AddRange(new ClassSubject(tenantId, jss1Gap.Id, digitalTechnology.Id),
-                new ClassSubject(tenantId, jss1Offered.Id, dataProcessing.Id),
-                new ClassSubject(tenantId, jss2.Id, math.Id));
-            db.TeachingAssignments.AddRange(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Offered.Id, dataProcessing.Id),
-                new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss2.Id, math.Id));
+            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, digitalTechnology, english, teacherStaff, student);
+            // Case A: active JSS 1 Digital Technology assignment, no matching offering.
+            // English is actively offered but has no teacher assignment.
+            db.TeachingAssignments.Add(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Gap.Id, digitalTechnology.Id));
+            db.ClassSubjects.Add(new ClassSubject(tenantId, jss1Gap.Id, english.Id));
+            // Case B and control: offering and current-session assignment both exist.
+            db.ClassSubjects.AddRange(new ClassSubject(tenantId, jss1Offered.Id, digitalTechnology.Id),
+                new ClassSubject(tenantId, jss2.Id, digitalTechnology.Id));
+            db.TeachingAssignments.AddRange(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Offered.Id, digitalTechnology.Id),
+                new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss2.Id, digitalTechnology.Id));
             db.StudentEnrollments.Add(new StudentEnrollment(tenantId, student.Id, session.Id, level.Id, jss1Offered.Id, new DateOnly(2025, 1, 1), true));
             await db.SaveChangesAsync();
             staffId = teacherStaff.Id; jss1GapId = jss1Gap.Id; jss1OfferedId = jss1Offered.Id; jss2Id = jss2.Id;
-            dataProcessingId = dataProcessing.Id; digitalTechnologyId = digitalTechnology.Id; mathId = math.Id; termId = term.Id; studentId = student.Id;
+            digitalTechnologyId = digitalTechnology.Id; englishId = english.Id; termId = term.Id; studentId = student.Id;
         }
 
         var admin = await LoginAsync(client, "admin@example.test", "Local-admin-password-123");
@@ -122,23 +121,27 @@ public sealed class TeacherAssessmentSetupTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin);
         using var adminSetup = JsonDocument.Parse(await client.GetStringAsync("/api/assessments/setup"));
         var adminPairs = adminSetup.RootElement.GetProperty("assignments").EnumerateArray().ToArray();
-        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
-        Assert.DoesNotContain(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
-        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
-        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == mathId);
-        var adminCreate = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1GapId, subjectId = digitalTechnologyId, type = "Test", title = "Offered but unassigned", maximumScore = 20m, weightPercentage = 20m });
+        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == englishId);
+        Assert.DoesNotContain(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        var adminCreate = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1GapId, subjectId = englishId, type = "Test", title = "Offered but unassigned", maximumScore = 20m, weightPercentage = 20m });
         Assert.Equal(HttpStatusCode.OK, adminCreate.StatusCode);
 
         var teacherToken = await LoginAsync(client, "teacher@example.test", "Local-teacher-password-123");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", teacherToken);
         using var teacherSetup = JsonDocument.Parse(await client.GetStringAsync("/api/assessments/setup"));
         var teacherPairs = teacherSetup.RootElement.GetProperty("assignments").EnumerateArray().ToArray();
-        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
-        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
-        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == mathId);
-        Assert.DoesNotContain(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        var oldApiExpected = Environment.GetEnvironmentVariable("ASSESSMENT_SETUP_EXPECT_OLD") == "1";
+        var teacherGetsGapPair = teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/assessments?academicTermId={termId}&classGroupId={jss1GapId}&subjectId={digitalTechnologyId}")).StatusCode);
+        Console.WriteLine($"Fixture pairs: admin English/JSS1-offering={adminPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == englishId)}, admin Digital Technology/JSS1-assigned-only={adminPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}, teacher Digital Technology/JSS1-assigned-only={teacherGetsGapPair}, teacher JSS1-offered={teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}, teacher JSS2-control={teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}");
+        Assert.Equal(!oldApiExpected, teacherGetsGapPair);
+        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        Assert.DoesNotContain(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == englishId);
 
-        var teacherAssessment = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1OfferedId, subjectId = dataProcessingId, type = "Test", title = "Fictional JSS 1 Data Processing", maximumScore = 20m, weightPercentage = 20m });
+        var teacherAssessment = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1OfferedId, subjectId = digitalTechnologyId, type = "Test", title = "Fictional JSS 1 Digital Technology", maximumScore = 20m, weightPercentage = 20m });
         Assert.Equal(HttpStatusCode.OK, teacherAssessment.StatusCode);
         using var assessmentJson = JsonDocument.Parse(await teacherAssessment.Content.ReadAsStringAsync());
         var assessmentId = assessmentJson.RootElement.GetProperty("id").GetGuid();
