@@ -9,7 +9,9 @@ public sealed class AuthAccountLimiter : IDisposable
     private readonly PartitionedRateLimiter<string> limiter = PartitionedRateLimiter.Create<string, string>(key =>
         RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = key.StartsWith("recovery:", StringComparison.Ordinal) ? 3 : 10,
+            PermitLimit = key.StartsWith("recovery:", StringComparison.Ordinal) ? 3
+                : key.StartsWith("change-password:", StringComparison.Ordinal) ? 5
+                : 10,
             Window = TimeSpan.FromMinutes(15), QueueLimit = 0, AutoReplenishment = true,
         }));
 

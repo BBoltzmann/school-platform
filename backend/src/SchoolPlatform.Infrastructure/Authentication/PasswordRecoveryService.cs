@@ -239,51 +239,60 @@ public sealed class PasswordRecoveryService(
         var email = request.Email.Trim().ToLowerInvariant();
         var slug = request.TenantSlug!.Trim().ToLowerInvariant();
         var now = clock.GetUtcNow().UtcDateTime;
-        await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        try
+
+        // Bounded retry on serializable aborts so concurrent submissions cannot
+        // bypass the attempt limit: each retry re-reads the token, so wrong-code
+        // attempts accumulate across racing requests instead of being lost.
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            var identity = await (
-                from user in database.Users
-                join membership in database.TenantMemberships on user.Id equals membership.UserId
-                join tenant in database.Tenants on membership.TenantId equals tenant.Id
-                where user.Email == email && user.IsActive && membership.IsActive
-                    && tenant.Slug == slug && tenant.IsActive
-                select new { User = user, TenantId = tenant.Id, Slug = tenant.Slug }
-            ).SingleOrDefaultAsync(cancellationToken);
-            if (identity is null) return null;
-
-            // The single live staff one-time code (earliest creation is always
-            // retired when a newer one is issued; this is a belt-and-braces read).
-            var userId = identity.User.Id;
-            var token = await database.PasswordResetTokens
-                .Where(x => x.UserId == userId && x.Purpose == PasswordResetPurposes.OneTimeCode && x.UsedAtUtc == null)
-                .OrderByDescending(x => x.CreatedAtUtc)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (token is null) return null;
-            if (token.ExpiresAtUtc <= now) return null; // expired: dead, no attempts consumed
-
-            if (!oneTimeCodeProtection.Verify(code, token.TokenHash))
+            await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            try
             {
-                // A wrong code burns a verification attempt, and the attempts are
-                // persisted inside this transaction (across replicas and restarts).
-                token.IncrementAttempts(now);
-                if (token.Attempts >= OneTimeCodeProtection.MaxAttempts) token.MarkUsed(now);
-                await database.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return null;
-            }
+                var identity = await (
+                    from user in database.Users
+                    join membership in database.TenantMemberships on user.Id equals membership.UserId
+                    join tenant in database.Tenants on membership.TenantId equals tenant.Id
+                    where user.Email == email && user.IsActive && membership.IsActive
+                        && tenant.Slug == slug && tenant.IsActive
+                    select new { User = user, TenantId = tenant.Id, Slug = tenant.Slug }
+                ).SingleOrDefaultAsync(cancellationToken);
+                if (identity is null) return null;
 
-            token.MarkUsed(now);
-            await ChangePasswordAsync(identity.User, request.NewPassword, now, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return identity.Slug;
+                // The single live staff one-time code (earliest creation is always
+                // retired when a newer one is issued; this is a belt-and-braces read).
+                var userId = identity.User.Id;
+                var token = await database.PasswordResetTokens
+                    .Where(x => x.UserId == userId && x.Purpose == PasswordResetPurposes.OneTimeCode && x.UsedAtUtc == null)
+                    .OrderByDescending(x => x.CreatedAtUtc)
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (token is null) return null;
+                if (token.ExpiresAtUtc <= now) return null; // expired: dead, no attempts consumed
+
+                if (!oneTimeCodeProtection.Verify(code, token.TokenHash))
+                {
+                    // A wrong code burns a verification attempt, and the attempts are
+                    // persisted inside this transaction (across replicas and restarts).
+                    token.IncrementAttempts(now);
+                    if (token.Attempts >= OneTimeCodeProtection.MaxAttempts) token.MarkUsed(now);
+                    await database.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return null;
+                }
+
+                token.MarkUsed(now);
+                await ChangePasswordAsync(identity.User, request.NewPassword, now, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return identity.Slug;
+            }
+            catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
+                || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                if (attempt == 2) return null;
+            }
         }
-        catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
-            || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            return null;
-        }
+
+        return null;
     }
 
     private async Task ChangePasswordAsync(User user, string password, DateTime now, CancellationToken cancellationToken)

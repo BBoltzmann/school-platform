@@ -1,4 +1,4 @@
-import { BookOpen, CalendarClock, ClipboardCheck, GraduationCap, LayoutDashboard, UserRound, Users } from "lucide-react";
+import { BookOpen, CalendarClock, ClipboardCheck, GraduationCap, KeyRound, LayoutDashboard, Users } from "lucide-react";
 
 export const teacherNavigation = [
   { label: "MAIN", items: [{ title: "Dashboard", href: "dashboard", icon: LayoutDashboard }] },
@@ -9,5 +9,5 @@ export const teacherNavigation = [
     { title: "My Assessments", href: "teacher/assessments", icon: ClipboardCheck },
     { title: "My Timetable", href: "teacher/timetable", icon: CalendarClock },
   ] },
-  { label: "ACCOUNT", items: [{ title: "My Profile", href: "teacher/profile", icon: UserRound }] },
+  { label: "ACCOUNT", items: [{ title: "Account Settings", href: "settings", icon: KeyRound }] },
 ];

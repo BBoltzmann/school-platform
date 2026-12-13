@@ -29,15 +29,19 @@ existing behavior; it does not change production settings, data, or deployments.
 | `POST /api/staff/{id}/teacher-invite[/reset][/revoke]` / `GET /api/staff/{id}/teacher-access-status` | `staff.update` / `staff.read` (signed-in administrator) | Teacher activation invitation issuance (7-day token, hashed, revoked on reset) |
 | `POST /api/staff/{id}/link-user` | `staff.update` | Links a staff record to an existing user + Teacher role |
 | `POST /api/staff/{id}/password-recovery` | `staff.update` (signed-in administrator) | **NEW** Administrator-initiated staff recovery (one-time-code email). Tenant-scoped |
-| `POST /api/platform/set-initial-password` | none (not routed behind auth in code) * | Sets the initial password on a platform admin invitation |
+| `POST /api/auth/change-password` | `RequireAuthorization()` | Authenticated self-service password change for every staff role (current + new + confirm; current-password verification; rate-limited per account; security-stamp rotation revokes sessions; outstanding recovery tokens consumed; `auth.password.changed` audited) |
+| `POST /api/platform/set-initial-password` | none (not routed behind auth in code) * | Initial password for a platform admin invitation; **dev-only route** (`app.Environment.IsDevelopment()`), never overwrites an existing credential, bounded per-account quota |
 | `POST /api/platform/bootstrap-super-admin` | `X-Platform-Bootstrap-Secret` header + `PLATFORM_BOOTSTRAP_SECRET` | Platform super-admin bootstrap (secret-gated) |
 | `POST /api/platform-admin/schools/{id}/administrators/{userId}/reissue` | platform super-admin | Re-issues administrator setup invitation |
 
-\* **Gap — see §7.** `/api/platform/set-initial-password` is mapped without
-`RequireAuthorization` and without a rate limit. It must not be relied on as an
-authentication control. The administrator first-time setup path is
-`/api/auth/setup` (token-gated); consider removing or guarding this leftover
-route before production use.
+\* **Status.** `/api/platform/set-initial-password` is registered **only when
+`app.Environment.IsDevelopment()`** (next to the dev-only bootstrap route) and
+is mapped without `RequireAuthorization` (it is a development tool, never
+production). The service refuses to overwrite a user that already has a
+password hash (tested). It now also carries a bounded per-account quota. The
+administrator first-time setup path (`/api/auth/setup`, token-gated,
+rotation-gated) remains the production answer; the dev route is preserved for
+local bootstrapping only.
 
 ## 2. Recovery methods and pages
 
@@ -163,9 +167,10 @@ records a sanitized log line (provider details are never logged).
 
 1. **Hard-coded email** (§4) — remediated.
 2. **`/api/platform/set-initial-password`** mapped without `RequireAuthorization`
-   or rate limiting (§1). Not exercised by any frontend page in this audit.
-   **Recommend removal or auth-guard in a follow-up.** The administrator
-   first-time setup path (`/api/auth/setup`) is the safe alternative.
+   (§1). Not exercised by any frontend page in this audit. **Remediated in this
+   audit:** dev-only route + bounded per-account quota; the service never
+   overwrites an existing credential (regression-tested). The administrator
+   first-time setup path (`/api/auth/setup`) remains the safe approach.
 3. **`direct-recovery-form.tsx` / `forgot-password`** and the legacy
    `/reset-password` page: staff login no longer routes through either, and the
    recovery page prefills nothing (fixed by §4). No other gap found.
@@ -226,8 +231,6 @@ one-time code; the staff member resets their own password with it.
 
 ## 13. Recommended follow-ups (not in scope)
 
-- Remove or guard the `/api/platform/set-initial-password` route; the setup
-  path (`/api/auth/setup`) remains the safe approach.
 - Add an email-verification or user-acknowledgment step if verified email
   ownership is required by policy (none exists today — not a regression).
 - Replace the temporary direct-password-reset mechanism once the staff and
@@ -235,3 +238,43 @@ one-time code; the staff member resets their own password with it.
   recovery form coupling or leave it env-disabled.
 - Staging/production: rotate the two historical mail addresses and remove them
   from documentation/examples.
+
+## 14. Authenticated self-service password change (new)
+
+Shared by every staff role (school administrators, teachers, non-teaching
+staff). Nothing in the request can select another user or another school: the
+endpoint takes no identifier, so callers can only change their own password.
+
+| Aspect | Behavior |
+| --- | --- |
+| Backend | `POST /api/auth/change-password` (`RequireAuthorization()`) |
+| Service | `IAuthenticatedPasswordChangeService` (`AuthenticatedPasswordChangeService`) |
+| Contract | current + new + confirm; policy 12–128 chars with letter + digit; mismatch rejected; new-must-differ-from-current |
+| Current-password verification | `IPasswordHasher<User>.VerifyHashedPassword` before any mutation; failure is a 400 with a generic message |
+| Rate limit | `change-password:{emailHash}` — 5 attempts / 15 min (stricter than login) |
+| Sessions | `SecurityStamp` rotated via `User.SetPasswordHash`; active JWTs are rejected by `OnTokenValidated`; the client is returned to the sign-in screen with the cookie cleared |
+| Recovery tokens | all outstanding `PasswordResetToken` rows for the user are consumed by the shared `PasswordChangeOperations.ChangeAsync` |
+| Audit | `auth.password.changed` (`entityType=User`, `entityId=userId`) with `{"sessionRevoked":true}` — never passwords |
+| Anti-IDOR | no user/staff identifier in the request; extra fields are ignored by the contract (tested) |
+| Identical to reset paths | same shared transition as reset/link/one-time-code paths |
+| Frontend | `settings/page.tsx` + `change-password-form.tsx` (show/hide, confirm, requirements, feedback) + BFF `/api/auth/change-password`; navigation item in admin and teacher sidebars |
+| Browser-verified | `staff-admin-flows.spec.ts` (settings form → wrong-current rejection → redirect → old session rejected → old password rejected → new password signs in) |
+
+## 15. Concurrent one-time-code attempts (hardened)
+
+The staff one-time-code reset path also gained a bounded retry around the
+serializable transaction (max 3 attempts). Concurrent wrong-code submissions
+can no longer "lose" attempts: each retry re-reads the pending token, so the
+persisted attempt counter and the single-use invariant hold under racing
+requests. Covered by `OneTimeCodeConcurrentWrongCodeTests`.
+
+## 16. Verification coverage by flow
+
+- Login submission: admin login page (browser) on every spec.
+- Admin recovery: browser spec — staff list → staff detail → send → green confirmation → isolated inbox delivery → page never shows the code.
+- Authenticated change: browser spec — settings → wrong-current rejection → current-password accepted → redirect → old session rejected → old password rejected → new password signs in.
+- Unauthenticated forgot-password recovery: real-frontend script (reset link → code request → inbox code → wrong codes → cooldown → expired → cross-school → reuse → old-password rejection → new-password sign-in → stale session reject).
+- Email delivery: isolated SMTP inbox assertions in both channels.
+- Incorrect/expired code rejection: real-frontend script + integration tests.
+- Old-password / old-session rejection: real-frontend script + browser spec + integration tests.
+- Initial-password endpoint: production 404 + service-level no-overwrite regression tests.
