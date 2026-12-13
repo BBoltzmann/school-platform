@@ -10,16 +10,14 @@ export async function GET(
   const url =
     new URL(request.url);
 
-  const academicTermId =
-    url.searchParams.get(
-      "academicTermId"
-    );
+  const academicSessionId = url.searchParams.get("academicSessionId");
+  const academicTermId = url.searchParams.get("academicTermId");
 
-  if (!academicTermId) {
+  if (!academicSessionId || !academicTermId) {
     return NextResponse.json(
       {
         error:
-          "Academic term is required.",
+          "Academic session and term are required.",
       },
       {
         status: 400,
@@ -29,9 +27,7 @@ export async function GET(
 
   const response =
     await authenticatedBackendFetch(
-      `/api/fees/overview?academicTermId=${encodeURIComponent(
-        academicTermId
-      )}`
+      `/api/fees/overview?academicSessionId=${encodeURIComponent(academicSessionId)}&academicTermId=${encodeURIComponent(academicTermId)}`
     );
 
   if (!response) {

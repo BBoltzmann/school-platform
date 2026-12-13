@@ -8,6 +8,7 @@ public sealed record FeeItemCollectionResult(
     decimal TotalOutstanding);
 
 public sealed record FeesOverviewResult(
+    Guid AcademicSessionId,
     Guid AcademicTermId,
     decimal TotalBilled,
     decimal TotalCollected,

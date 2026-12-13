@@ -35,7 +35,9 @@ public sealed class FeesService : IFeesService
                 .Select(x => new
                 {
                     x.Id,
-                    x.Name
+                    x.Name,
+                    x.StartDate,
+                    x.EndDate
                 })
                 .SingleOrDefaultAsync(
                     cancellationToken);
@@ -44,6 +46,7 @@ public sealed class FeesService : IFeesService
         {
             return new FeesSetupResult(
                 null,
+                [],
                 [],
                 [],
                 [],
@@ -66,6 +69,36 @@ public sealed class FeesService : IFeesService
                         x.Name))
                 .ToListAsync(
                     cancellationToken);
+
+        var activeSessions = await _database.AcademicSessions
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.IsActive)
+            .OrderByDescending(x => x.StartDate)
+            .Select(x => new { x.Id, x.Name, x.IsCurrent })
+            .ToListAsync(cancellationToken);
+        var activeSessionIds = activeSessions.Select(x => x.Id).ToArray();
+        var allSessionTerms = await _database.AcademicTerms
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && activeSessionIds.Contains(x.AcademicSessionId) && x.IsActive)
+            .OrderBy(x => x.SortOrder)
+            .Select(x => new { x.Id, x.Name, x.AcademicSessionId, x.StartDate, x.EndDate })
+            .ToListAsync(cancellationToken);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var academicSessions = activeSessions.Select(academicSession =>
+        {
+            var sessionTerms = allSessionTerms
+                .Where(term => term.AcademicSessionId == academicSession.Id)
+                .ToList();
+            var currentTerms = sessionTerms.Where(term => term.StartDate <= today && term.EndDate >= today).Take(2).ToArray();
+            var currentTermIdForSession = currentTerms.Length == 1 ? currentTerms[0].Id : (Guid?)null;
+            return new FeesAcademicSessionResult(
+                academicSession.Id,
+                academicSession.Name,
+                academicSession.IsCurrent,
+                academicSession.IsCurrent ? currentTermIdForSession : null,
+                sessionTerms.Select(term => new FeesOptionResult(term.Id, term.Name)).ToArray());
+        }).ToArray();
+        var currentTermId = academicSessions.SingleOrDefault(x => x.IsCurrent)?.CurrentTermId;
 
         var levels =
             await _database.AcademicLevels
@@ -177,13 +210,14 @@ public sealed class FeesService : IFeesService
         }
 
         return new FeesSetupResult(
-            session,
+            new { session.Id, session.Name, currentTermId },
             terms,
             levels,
             classes,
             students,
             feeItems,
-            structures);
+            structures,
+            academicSessions);
     }
 
     public async Task<FeeItemResult> CreateFeeItemAsync(
@@ -1568,19 +1602,24 @@ public sealed class FeesService : IFeesService
         Guid academicTermId,
         CancellationToken cancellationToken = default)
     {
-        var tenantId =
-            _tenantContext.TenantId;
+        var tenantId = _tenantContext.TenantId;
+        var currentSessionId = await GetCurrentSessionIdAsync(tenantId, cancellationToken);
+        await ValidateTermAsync(tenantId, currentSessionId, academicTermId, cancellationToken);
+        return await GetOverviewAsync(currentSessionId, academicTermId, cancellationToken);
+    }
 
-        var sessionId =
-            await GetCurrentSessionIdAsync(
-                tenantId,
-                cancellationToken);
-
-        await ValidateTermAsync(
-            tenantId,
-            sessionId,
-            academicTermId,
+    public async Task<FeesOverviewResult> GetOverviewAsync(
+        Guid academicSessionId,
+        Guid academicTermId,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = _tenantContext.TenantId;
+        var sessionIsActive = await _database.AcademicSessions.AnyAsync(
+            x => x.TenantId == tenantId && x.Id == academicSessionId && x.IsActive,
             cancellationToken);
+        if (!sessionIsActive)
+            throw new InvalidOperationException("Academic session was not found for this school.");
+        await ValidateTermAsync(tenantId, academicSessionId, academicTermId, cancellationToken);
 
         var charges =
             await _database.StudentFeeCharges
@@ -1828,6 +1867,7 @@ public sealed class FeesService : IFeesService
                 .ToList();
 
         return new FeesOverviewResult(
+            academicSessionId,
             academicTermId,
             totalBilled,
             totalCollected,
