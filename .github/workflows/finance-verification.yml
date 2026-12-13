@@ -134,7 +134,7 @@ jobs:
               raise SystemExit(0)
           text = log.read_text(errors='replace')
           lines = text.splitlines()
-          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/', '[finance-e2e]'))]
           excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
           escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
           print('::error title=Playwright browser diagnostics::' + escaped)

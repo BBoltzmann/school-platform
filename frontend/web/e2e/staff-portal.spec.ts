@@ -39,6 +39,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await expect(jss2Card).toContainText("E2E-J2");
   await expect(jss2Card).not.toContainText("E2E-J1");
 
+  console.info("[staff-e2e] opening assessments workspace");
   await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`);
   // The shared Field component currently renders adjacent text labels without htmlFor bindings.
   // Assert the visible class/subject selects by their stable ordering after term selection.
