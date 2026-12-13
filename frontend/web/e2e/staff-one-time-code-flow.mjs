@@ -56,18 +56,18 @@ async function postJson(url, body, cookie = null) {
   return raw(url, { method: 'POST', headers, body: JSON.stringify(body) });
 }
 
-async function waitForEmails(count, timeoutMs) {
+async function waitForEmails(beforeFiles, timeoutMs) {
   const start = Date.now();
-  const before = inboxFiles().length;
   while (Date.now() - start < timeoutMs) {
-    if (inboxFiles().length >= before + count) return inboxFiles().slice(before);
+    const files = inboxFiles();
+    if (files.length >= beforeFiles + 1) return files.slice(beforeFiles);
     await sleep(250);
   }
-  fail(`timed out waiting for ${count} email(s) in the isolated inbox`);
+  fail('timed out waiting for the email(s) in the isolated inbox');
 }
 
-async function fetchCodeEmail(count, timeoutMs) {
-  const suffixes = await waitForEmails(count, timeoutMs);
+async function fetchCodeAfterRequest(beforeFiles, timeoutMs) {
+  const suffixes = await waitForEmails(beforeFiles, timeoutMs);
   const newest = newestFile(suffixes);
   return extractCode(fs.readFileSync(path.join(inboxDir, newest), 'utf8'));
 }
@@ -97,9 +97,10 @@ if (!loginHtml.includes(resetHref)) fail('staff login page did not render the st
 console.log('ok: staff login page renders and shows the staff one-time-code reset link');
 
 // 2. Request a code via the staff BFF (same-origin frontend -> backend).
+const emailsBefore1 = inboxFiles().length;
 const request1 = await postJson(`${base}/api/auth/staff-password-reset/request`, { email, tenantSlug: slug });
 requireStatus(request1, 200, 'staff one-time-code request');
-const code1 = await fetchCodeEmail(1, 30_000);
+const code1 = await fetchCodeAfterRequest(emailsBefore1, 30_000);
 console.log('ok: one-time code delivered to the isolated inbox (6-digit numeric, held in memory only)');
 
 // 3. Resending inside the 60-second resend cooldown is suppressed (no second email).
@@ -131,9 +132,10 @@ if (deadResponse.status !== 400) fail('exhausted code was accepted after five wr
 console.log('ok: five wrong codes burn every attempt; the code is then dead');
 
 // 6. After the retired token, a fresh code is delivered.
+const emailsBefore2 = inboxFiles().length;
 const request2 = await postJson(`${base}/api/auth/staff-password-reset/request`, { email, tenantSlug: slug });
 requireStatus(request2, 200, 'post-cooldown code request');
-const code2 = await fetchCodeEmail(1, 30_000);
+const code2 = await fetchCodeAfterRequest(emailsBefore2, 30_000);
 console.log('ok: second one-time code delivered after the resend cooldown');
 
 // 7. Expired code (expiry nudged into the past on the disposable database only).
@@ -149,9 +151,10 @@ console.log('ok: cross-school code rejected');
 
 // 9. Final code — wait out the resend cooldown again, then reset and sign back in.
 await sleep(65_000);
+const emailsBefore3 = inboxFiles().length;
 const request3 = await postJson(`${base}/api/auth/staff-password-reset/request`, { email, tenantSlug: slug });
 requireStatus(request3, 200, 'final code request');
-const code3 = await fetchCodeEmail(1, 30_000);
+const code3 = await fetchCodeAfterRequest(emailsBefore3, 30_000);
 const reset = await postJson(`${base}/api/auth/staff-password-reset/reset`, { email, tenantSlug: slug, code: code3, newPassword });
 requireStatus(reset, 200, 'staff one-time-code reset');
 const resetJson = await reset.json().catch(() => ({}));
