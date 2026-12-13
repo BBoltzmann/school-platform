@@ -18,12 +18,13 @@ public static class AuthenticatedChangePasswordEndpoints
             AuthenticatedPasswordChangeRequest request,
             IAuthenticatedPasswordChangeService service,
             ICurrentUserContext currentUser,
+            ITenantContext tenantContext,
             AuthAccountLimiter limiter,
             CancellationToken cancellationToken) =>
         {
             // Strict account-scoped quota: repeated wrong-password guesses are
             // the same risk profile as login attempts.
-            if (!limiter.TryAcquire("change-password", currentUser.Email, currentUser.TenantSlug))
+            if (!limiter.TryAcquire("change-password", currentUser.Email, tenantContext.TenantSlug))
                 return Results.Json(new { error = "Too many attempts. Please try again later." },
                     statusCode: StatusCodes.Status429TooManyRequests);
 
