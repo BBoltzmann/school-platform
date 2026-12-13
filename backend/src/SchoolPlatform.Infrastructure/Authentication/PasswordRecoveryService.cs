@@ -88,8 +88,7 @@ public sealed class PasswordRecoveryService(
             await transaction.CommitAsync(cancellationToken);
             return slug;
         }
-        catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
-            || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
+        catch (Exception exception) when (IsSerializableAbort(exception))
         {
             await transaction.RollbackAsync(cancellationToken);
             return null;
@@ -138,8 +137,7 @@ public sealed class PasswordRecoveryService(
             await transaction.CommitAsync(cancellationToken);
             return slug;
         }
-        catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
-            || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
+        catch (Exception exception) when (IsSerializableAbort(exception))
         {
             await transaction.RollbackAsync(cancellationToken);
             return null;
@@ -284,8 +282,7 @@ public sealed class PasswordRecoveryService(
                 await transaction.CommitAsync(cancellationToken);
                 return identity.Slug;
             }
-            catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
-                || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
+            catch (Exception exception) when (IsSerializableAbort(exception))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 if (attempt == 2) return null;
@@ -304,4 +301,20 @@ public sealed class PasswordRecoveryService(
     }
 
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    /// <summary>
+    /// Walks the full inner-exception chain and matches a serialization
+    /// failure anywhere along it. The relational layer wraps the Npgsql
+    /// exception in EF's relational exception types, so a single-level
+    /// pattern would miss it.
+    /// </summary>
+    private static bool IsSerializableAbort(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException { SqlState: "40001" or "40P01" })
+                return true;
+        }
+        return false;
+    }
 }
