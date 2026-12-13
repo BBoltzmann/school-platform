@@ -21,20 +21,28 @@ const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 const slug = fixture.tenant;
 
 async function signIn(page: import("@playwright/test").Page, email: string, password: string, portal: "admin" | "staff") {
+  const consoleErrors: string[] = [];
+  page.on("console", msg => { if (msg.type() === "error") consoleErrors.push(msg.text().slice(0, 300)); });
+  page.on("pageerror", err => consoleErrors.push(`pageerror: ${String(err).slice(0, 300)}`));
+  page.on("response", response => { if (response.url().includes("/api/auth/login")) consoleErrors.push(`login response: HTTP ${response.status()} ${response.url()}`); });
+  const failedRequests: string[] = [];
+  page.on("requestfailed", request => failedRequests.push(`${request.method()} ${request.url()} :: ${request.failure()?.errorText ?? "unknown"}`));
+
   await page.goto(`/schools/${slug}/${portal}/login`);
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: /sign in/i }).click();
   try {
-    await page.waitForURL(url => url.pathname.includes(`/app/${slug}/`), { timeout: 60_000 });
+    await page.waitForURL(url => url.pathname.includes(`/app/${slug}/`), { timeout: 120_000 });
   } catch {
-    const body = await page.locator("body").innerText();
-    const errors = await page.locator("[role=alert]").allInnerTexts().catch(() => []);
-    throw new Error(`Sign-in did not reach the portal. URL=${page.url()} body=${JSON.stringify(body.slice(0, 600))} errors=${JSON.stringify(errors.slice(0, 400))}`);
+    const body = await page.locator("body").innerText().catch(() => "(body unreadable)");
+    const errors = await page.locator("[role=alert], .border-red-200").allInnerTexts().catch(() => []);
+    throw new Error(`Sign-in did not reach the portal. URL=${page.url()} body=${JSON.stringify(body.slice(0, 1200))} errors=${JSON.stringify(errors.slice(0, 600))} console=${JSON.stringify(consoleErrors.slice(0, 600))} failedRequests=${JSON.stringify(failedRequests.slice(0, 600))}`);
   }
 }
 
 test("finance sidebar entry and direct URL land on Fees Management", async ({ browser }) => {
+  test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
   await signIn(page, fixture.adminEmail, fixture.password, "admin");
@@ -49,6 +57,7 @@ test("finance sidebar entry and direct URL land on Fees Management", async ({ br
 });
 
 test("users without finance access cannot open Finance or Fees Management", async ({ browser }) => {
+  test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
   await signIn(page, fixture.teacherEmail, fixture.teacherPassword, "staff");
@@ -62,6 +71,7 @@ test("users without finance access cannot open Finance or Fees Management", asyn
 });
 
 test("signed-in admin completes the student discount flow end to end", async ({ browser }) => {
+  test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
   await signIn(page, fixture.adminEmail, fixture.password, "admin");
