@@ -88,6 +88,9 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     SchoolPlatform.Application.Teacher.ITeacherInvitationService,
     SchoolPlatform.Infrastructure.Teacher.TeacherInvitationService>();
+builder.Services.AddScoped<
+    SchoolPlatform.Application.Staff.IAdminPasswordRecoveryService,
+    SchoolPlatform.Infrastructure.Staff.AdminPasswordRecoveryService>();
 
 
 builder.Services.AddScoped<
@@ -751,6 +754,7 @@ SchoolPlatform.Api.Endpoints.AdmissionEndpoints.MapAdmissionEndpoints(app);
 SchoolPlatform.Api.Endpoints.AdmissionDocumentEndpoints.MapAdmissionDocumentEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.StaffEndpoints.MapStaffEndpoints(app);
+SchoolPlatform.Api.Endpoints.StaffPasswordRecoveryEndpoints.MapStaffPasswordRecoveryEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.StaffAvailabilityEndpoints.MapStaffAvailabilityEndpoints(app);
 

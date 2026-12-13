@@ -4,6 +4,8 @@
 
 **Staff portal:** staff login routes to the school-scoped, emailed one-time-code flow (`docs/staff-one-time-code.md`) instead. The staff form carries the school from staff login and asks the staff member to enter their own email; it never asks for the shared operator code.
 
+**Administrator-initiated recovery:** the school administrator portal (`/app/[tenantSlug]/staff/[id]`) renders a Password Recovery card for every staff member. An administrator can request one-time-code instructions for that staff member; the code is emailed to the staff member's registered address and is never shown to the administrator. See `docs/password-recovery-audit.md` for the full inventory and `docs/staff-one-time-code.md` for the underlying one-time-code model.
+
 ## Production configuration
 
 Set these in Railway's environment; do not put provider credentials in source files:
@@ -215,7 +217,7 @@ Paths are relative to the repository root. Generated build outputs were restored
 | `frontend/web/next.config.ts` | Adds no-referrer/no-store reset-page and authentication response headers. |
 | `frontend/web/package.json` | Adds npm test using the existing Node test runner; no new frontend dependencies. |
 | `frontend/web/src/app/(auth)/create-school/page.tsx` | Adds the server-gated new-school page. |
-| `frontend/web/src/app/(auth)/forgot-password/page.tsx` | Adds the email/school recovery page with Antioch default. |
+| `frontend/web/src/app/(auth)/forgot-password/page.tsx` | Adds the email/school recovery page (no prefilled account or school). |
 | `frontend/web/src/app/(auth)/login/page.tsx` | Shows reset success, seeds the school slug and conditionally links to school creation. |
 | `frontend/web/src/app/(auth)/reset-password/page.tsx` | Adds the dynamic reset page with no-index/no-referrer metadata. |
 | `frontend/web/src/app/api/auth/forgot-password/route.ts` | Adds the same-origin forgot-password BFF route. |

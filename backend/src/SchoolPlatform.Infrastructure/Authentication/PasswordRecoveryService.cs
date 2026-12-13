@@ -153,6 +153,23 @@ public sealed class PasswordRecoveryService(
     // an operator credential, and it is never logged, returned, or stored raw.
     public async Task RequestOneTimeCodeAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
     {
+        // Public entrypoint: the outcome is deliberately collapsed so callers cannot
+        // distinguish "not eligible" from "sent" (enumeration-safe). Delivery failure
+        // is likewise unexpected from the caller's perspective and is recorded as not sent.
+        await IssueOneTimeCodeAsync(request, cancellationToken);
+    }
+
+    public async Task<OneTimeCodeIssueOutcome> RequestStaffOneTimeCodeAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
+    {
+        // Administrator-initiated issuance: the caller already owns the tenant scope
+        // and this staff member's status, so the outcome is returned to let the
+        // administrator act on it (e.g. retry after a short wait). Only the outcome
+        // enum is returned — never codes, tokens, or other secrets.
+        return await IssueOneTimeCodeAsync(request, cancellationToken);
+    }
+
+    private async Task<OneTimeCodeIssueOutcome> IssueOneTimeCodeAsync(ForgotPasswordRequest request, CancellationToken cancellationToken)
+    {
         var email = request.Email.Trim().ToLowerInvariant();
         var slug = request.TenantSlug.Trim().ToLowerInvariant();
         var identity = await (
@@ -163,10 +180,10 @@ public sealed class PasswordRecoveryService(
                 && tenant.Slug == slug && tenant.IsActive && user.PasswordHash != null
             select new { User = user, TenantId = tenant.Id, SchoolName = tenant.Name }
         ).SingleOrDefaultAsync(cancellationToken);
-        if (identity is null) return;
+        if (identity is null) return OneTimeCodeIssueOutcome.NotEligible;
 
         // Fail closed: without keyed storage no code is issued and nothing is sent.
-        if (!oneTimeCodeProtection.IsConfigured) return;
+        if (!oneTimeCodeProtection.IsConfigured) return OneTimeCodeIssueOutcome.Unavailable;
 
         var now = clock.GetUtcNow().UtcDateTime;
 
@@ -175,10 +192,12 @@ public sealed class PasswordRecoveryService(
         // The response is unchanged regardless of which limit fired.
         if (await database.PasswordResetTokens.AnyAsync(x => x.UserId == identity.User.Id
                 && x.Purpose == PasswordResetPurposes.OneTimeCode && x.UsedAtUtc == null
-                && x.CreatedAtUtc > now.AddSeconds(-OneTimeCodeProtection.ResendCooldownSeconds), cancellationToken)) return;
+                && x.CreatedAtUtc > now.AddSeconds(-OneTimeCodeProtection.ResendCooldownSeconds), cancellationToken))
+            return OneTimeCodeIssueOutcome.CooldownOrRateLimited;
         if (await database.PasswordResetTokens.CountAsync(x => x.UserId == identity.User.Id
                 && x.Purpose == PasswordResetPurposes.OneTimeCode && x.CreatedAtUtc > now.AddHours(-1), cancellationToken)
-            >= OneTimeCodeProtection.MaxSendsPerHour) return;
+            >= OneTimeCodeProtection.MaxSendsPerHour)
+            return OneTimeCodeIssueOutcome.CooldownOrRateLimited;
 
         var rawCode = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString("D6");
         var hash = oneTimeCodeProtection.Protect(rawCode);
@@ -196,13 +215,14 @@ public sealed class PasswordRecoveryService(
         try
         {
             await emailSender.SendOneTimeCodeAsync(identity.User.Email, rawCode, identity.SchoolName, cancellationToken);
+            return OneTimeCodeIssueOutcome.Sent;
         }
         catch
         {
             // A failed delivery must not leave a usable code or block the next attempt.
             await database.PasswordResetTokens.Where(x => x.Id == reset.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAtUtc, now).SetProperty(x => x.UpdatedAtUtc, now), CancellationToken.None);
-            throw;
+            return OneTimeCodeIssueOutcome.Unavailable;
         }
     }
 

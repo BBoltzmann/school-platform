@@ -2,9 +2,10 @@
 
 This is a TEMPORARY, operator-controlled mechanism for recovery without SMTP or
 email links. `/forgot-password` now asks for email, school slug, recovery code,
-new password, and confirmation. Antioch defaults to `antiochcollege41@gmail.com`
-and `antioch-college`. No recovery code is embedded in frontend code, defaults,
-URLs, local storage, or browser environment variables.
+new password, and confirmation. The form prefills nothing by default. No recovery code is embedded in
+frontend code, defaults, URLs, local storage, or browser environment variables.
+No real-account email or school slug is embedded in the form; operators enter the
+account email and school slug explicitly.
 
 **Staff portal users no longer route here.** Staff logins carry the school to a
 school-scoped, emailed one-time-code flow (`/schools/[schoolSlug]/staff/reset-password`)
