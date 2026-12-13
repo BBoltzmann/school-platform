@@ -323,6 +323,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await definitionRow.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Edit fixed amount").fill("20000");
   console.info("[finance-e2e] submitting discount definition update");
+
   const saveButton = definitionRow.getByRole("button", { name: "Save changes" });
   const saveDiagnostic = await saveButton.evaluate((element: HTMLButtonElement) => {
     const rect = element.getBoundingClientRect();
@@ -331,6 +332,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   });
   console.info(`[finance-e2e] Save button DOM ${JSON.stringify(saveDiagnostic)}`);
   await saveButton.click({ timeout: 10_000 });
+
   await expect(page.getByRole("alert")).toContainText("Confirm updating Browser Discount to 20,000");
   await definitionRow.getByRole("button", { name: "Confirm discount update" }).click();
   console.info(`[finance-e2e] update click returned; responses=${JSON.stringify(editResponses)}`);

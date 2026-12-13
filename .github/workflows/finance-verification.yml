@@ -176,7 +176,9 @@ jobs:
           name: finance-playwright-report
           path: |
             frontend/web/playwright-report
+
             frontend/web/test-results
+
             frontend/web/e2e/finance-reconciliation.json
             /tmp/finance-api.log
             /tmp/finance-web.log

@@ -47,8 +47,10 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await expect(page.locator("select").nth(1)).toHaveValue(fixture.class1);
   await expect(page.locator("select").nth(2)).toHaveValue(fixture.subject);
   const addAssessment = page.getByRole("button", { name: "Add Assessment" });
+
   const selectDiagnostics = await page.locator("select").evaluateAll(nodes => nodes.map(node => ({ value: (node as HTMLSelectElement).value, options: Array.from((node as HTMLSelectElement).options).map(option => option.value) })));
   console.info(`[staff-e2e] assessment controls ready; selects=${JSON.stringify(selectDiagnostics)} buttonCount=${await addAssessment.count()} disabled=${await addAssessment.isDisabled()} alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())}`);
+
   await expect(addAssessment).toBeEnabled();
   await addAssessment.click();
   await page.getByPlaceholder("e.g. Test 1").fill("Browser Persistence Test");
