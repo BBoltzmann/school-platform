@@ -61,7 +61,7 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
   await expect(page.getByText(/Fee-type collections are allocated payments/)).toBeVisible();
   await expect(page.getByRole("figure", { name: /Collections by fee type breakdown/ })).toBeVisible();
-  await expect(page.getByRole("figure", { name: /Outstanding balance by fee type/ })).toBeVisible();
+  await expect(page.getByRole("figure", { name: /Outstanding balance by fee type/ }).first()).toBeVisible();
   await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
   await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
   await expect(page.getByText(/60,000\.15/).first()).toBeVisible();
