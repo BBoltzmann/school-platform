@@ -99,19 +99,19 @@ public sealed class TeacherAssessmentSetupTests
             var dataProcessing = new Subject(tenantId, "Data Processing", "DP", "Elective");
             var digitalTechnology = new Subject(tenantId, "Digital Technology", "DT", "Elective");
             var math = new Subject(tenantId, "Mathematics", "MATH", "Core");
-            var teacher = new StaffMember(tenantId, "T001", "Ada", null, "Teacher", "Female", null, "teacher@example.test", "08000000000", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
-            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, dataProcessing, digitalTechnology, math, teacher);
+            var teacherStaff = new StaffMember(tenantId, "T001", "Ada", null, "Teacher", "Female", null, "teacher@example.test", "08000000000", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
+            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, dataProcessing, digitalTechnology, math, teacherStaff);
             // Case A: assignment exists, but the selected class has no matching offering.
-            db.TeachingAssignments.Add(new TeachingAssignment(tenantId, teacher.Id, session.Id, jss1Gap.Id, dataProcessing.Id));
+            db.TeachingAssignments.Add(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Gap.Id, dataProcessing.Id));
             // Case B: the assignment and offering both exist. Digital Technology
             // is an offered subject without a teacher assignment.
             db.ClassSubjects.AddRange(new ClassSubject(tenantId, jss1Gap.Id, digitalTechnology.Id),
                 new ClassSubject(tenantId, jss1Offered.Id, dataProcessing.Id),
                 new ClassSubject(tenantId, jss2.Id, math.Id));
-            db.TeachingAssignments.AddRange(new TeachingAssignment(tenantId, teacher.Id, session.Id, jss1Offered.Id, dataProcessing.Id),
-                new TeachingAssignment(tenantId, teacher.Id, session.Id, jss2.Id, math.Id));
+            db.TeachingAssignments.AddRange(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Offered.Id, dataProcessing.Id),
+                new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss2.Id, math.Id));
             await db.SaveChangesAsync();
-            staffId = teacher.Id; jss1GapId = jss1Gap.Id; jss1OfferedId = jss1Offered.Id; jss2Id = jss2.Id;
+            staffId = teacherStaff.Id; jss1GapId = jss1Gap.Id; jss1OfferedId = jss1Offered.Id; jss2Id = jss2.Id;
             dataProcessingId = dataProcessing.Id; digitalTechnologyId = digitalTechnology.Id; mathId = math.Id; termId = term.Id;
         }
 
@@ -127,8 +127,8 @@ public sealed class TeacherAssessmentSetupTests
         var adminCreate = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1GapId, subjectId = digitalTechnologyId, type = "Test", title = "Offered but unassigned", maximumScore = 20m, weightPercentage = 20m });
         Assert.Equal(HttpStatusCode.OK, adminCreate.StatusCode);
 
-        var teacher = await LoginAsync(client, "teacher@example.test", "Local-teacher-password-123");
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", teacher);
+        var teacherToken = await LoginAsync(client, "teacher@example.test", "Local-teacher-password-123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", teacherToken);
         using var teacherSetup = JsonDocument.Parse(await client.GetStringAsync("/api/assessments/setup"));
         var teacherPairs = teacherSetup.RootElement.GetProperty("assignments").EnumerateArray().ToArray();
         Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
