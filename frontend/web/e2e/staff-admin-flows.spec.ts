@@ -80,9 +80,9 @@ test("authenticated password change: verifies current password, rotates sessions
   await expect(page.getByRole("heading", { name: "Change password" })).toBeVisible();
 
   // Wrong current password: red feedback, account untouched.
-  await page.getByLabel("Current password").fill("Wrong-current-password-123");
-  await page.getByLabel("New password").fill(newPassword);
-  await page.getByLabel("Confirm new password").fill(newPassword);
+  await page.getByLabel("Current password", { exact: true }).fill("Wrong-current-password-123");
+  await page.getByLabel("New password", { exact: true }).fill(newPassword);
+  await page.getByLabel("Confirm new password", { exact: true }).fill(newPassword);
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(page.getByRole("alert")).toContainText("current password", { timeout: 10_000 });
   const stillValid = await page.request.get(`${api}/api/auth/me`, { headers: { Authorization: `Bearer ${oldToken}` } });
@@ -93,9 +93,9 @@ test("authenticated password change: verifies current password, rotates sessions
   expect(oldLoginStillWorks.status()).toBe(200);
 
   // Correct change: redirects to the sign-in page.
-  await page.getByLabel("Current password").fill(fixture.adminPassword);
-  await page.getByLabel("New password").fill(newPassword);
-  await page.getByLabel("Confirm new password").fill(newPassword);
+  await page.getByLabel("Current password", { exact: true }).fill(fixture.adminPassword);
+  await page.getByLabel("New password", { exact: true }).fill(newPassword);
+  await page.getByLabel("Confirm new password", { exact: true }).fill(newPassword);
   await page.getByRole("button", { name: "Change password" }).click();
   await page.waitForURL(/\/login\?setup=success/, { timeout: 30_000 });
 
