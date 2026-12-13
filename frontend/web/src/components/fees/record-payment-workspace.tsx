@@ -64,6 +64,7 @@ export function RecordPaymentWorkspace({
   const [optionalLineId, setOptionalLineId] = useState("");
   const [optionalAmount, setOptionalAmount] = useState("");
   const [optionalMessage, setOptionalMessage] = useState<string | null>(null);
+  const [addingOptional, setAddingOptional] = useState(false);
 
   const [receipt, setReceipt] =
     useState<{
@@ -167,8 +168,10 @@ export function RecordPaymentWorkspace({
   }
 
   async function addOptionalComponent() {
+    if (addingOptional) return;
     const numeric = Number(optionalAmount);
     if (!optionalLineId || !Number.isFinite(numeric) || numeric <= 0) { setOptionalMessage("Choose an optional component and enter a valid amount."); return; }
+    setAddingOptional(true);
     try {
       const response = await fetch(`/api/fees/students/${studentId}/optional-components`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ academicTermId, feeStructureLineId: optionalLineId, amount: numeric }) });
       const result = await response.json();
@@ -176,6 +179,7 @@ export function RecordPaymentWorkspace({
       setOptionalMessage("Optional component added. It will be included in the next payment allocation.");
       await loadOptionalComponents();
     } catch (exception) { setOptionalMessage(exception instanceof Error ? exception.message : "Unable to add optional component."); }
+    finally { setAddingOptional(false); }
   }
 
   return (
@@ -255,7 +259,7 @@ export function RecordPaymentWorkspace({
             <div className="flex flex-wrap items-end gap-3">
               <Field label="Optional component"><select value={optionalLineId} onFocus={() => void loadOptionalComponents()} onChange={event => { setOptionalLineId(event.target.value); const item = optionalComponents.find(component => component.feeStructureLineId === event.target.value); setOptionalAmount(item ? String(item.templateAmount) : ""); }} className={inputClass}><option value="">Add Optional Component</option>{optionalComponents.map(component => <option key={component.feeStructureLineId} value={component.feeStructureLineId} disabled={component.alreadyAdded}>{component.feeItemName} — {component.feeStructureName}{component.alreadyAdded ? " (already added)" : ""}</option>)}</select></Field>
               <Field label="Charge amount"><input type="number" min="0.01" value={optionalAmount} onChange={event => setOptionalAmount(event.target.value)} className={inputClass} /></Field>
-              <Button type="button" variant="outline" onClick={addOptionalComponent} disabled={!optionalLineId}>Add Optional Component</Button>
+              <Button type="button" variant="outline" onClick={addOptionalComponent} disabled={!optionalLineId || addingOptional}>{addingOptional ? "Adding…" : "Add Optional Component"}</Button>
             </div>
             {optionalMessage && <p className="mt-2 text-xs text-muted-foreground">{optionalMessage}</p>}
           </div>

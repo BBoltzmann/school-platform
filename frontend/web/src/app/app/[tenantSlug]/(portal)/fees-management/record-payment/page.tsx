@@ -1,6 +1,7 @@
 import { FeesPageHeader } from "@/components/fees/fees-page-header";
 import { RecordPaymentWorkspace } from "@/components/fees/record-payment-workspace";
 import { getFeesSetup } from "@/lib/api/fees";
+import { requireFinanceAccess } from "@/lib/auth/finance-access";
 
 type PageProps = {
   params: Promise<{
@@ -10,6 +11,7 @@ type PageProps = {
 
 export default async function RecordPaymentPage({ params }: PageProps) {
   const { tenantSlug } = await params;
+  await requireFinanceAccess(tenantSlug);
   const setup = await getFeesSetup();
 
   return (
