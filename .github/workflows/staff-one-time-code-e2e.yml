@@ -133,7 +133,9 @@ jobs:
           code=${PIPESTATUS[0]}
           cat /tmp/e2e-flow.log >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$code" -ne 0 ]; then
-            echo "::error title=Staff one-time-code flow failed::$(tail -c 1500 /tmp/e2e-flow.log | tr '\n' ' ' | head -c 9000)"
+            msg=$(tail -c 3000 /tmp/e2e-flow.log | tr '\n' ' ' | sed -e 's/%/%25/g' -e 's/:/%3A/g' -e 's/,/%2C/g' | head -c 8000)
+            echo "::error title=Staff one-time-code flow failed::$msg"
+            cat /tmp/e2e-flow.log
           fi
           exit "$code"
 
