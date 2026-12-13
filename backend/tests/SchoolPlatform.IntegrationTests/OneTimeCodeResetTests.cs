@@ -33,7 +33,9 @@ public sealed class OneTimeCodeResetTests
         Assert.Empty(factory.Email.Messages);
         var sent = factory.Email.OneTimeCodes[0];
         Assert.Equal(AuthenticationFactory.AdminEmail, sent.Email);
-        Assert.Match(@"^[A-F0-9]{64}$", sent.Code);
+        Assert.False(string.IsNullOrWhiteSpace(sent.Code));
+        Assert.Equal(64, sent.Code.Length);
+        Assert.All(sent.Code, c => Assert.True("0123456789ABCDEF".Contains(c)));
         Assert.Equal("Antioch Royal College", sent.SchoolName);
         using var scope = factory.Services.CreateScope();
         var token = await scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>()
