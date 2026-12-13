@@ -88,6 +88,12 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     SchoolPlatform.Application.Teacher.ITeacherInvitationService,
     SchoolPlatform.Infrastructure.Teacher.TeacherInvitationService>();
+builder.Services.AddScoped<
+    SchoolPlatform.Application.Staff.IAdminPasswordRecoveryService,
+    SchoolPlatform.Infrastructure.Staff.AdminPasswordRecoveryService>();
+builder.Services.AddScoped<
+    SchoolPlatform.Application.Authentication.IAuthenticatedPasswordChangeService,
+    SchoolPlatform.Infrastructure.Authentication.AuthenticatedPasswordChangeService>();
 
 
 builder.Services.AddScoped<
@@ -209,6 +215,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<AuthAccountLimiter>();
 builder.Services.AddSingleton<ITemporaryPasswordResetAccess, TemporaryPasswordResetAccess>();
+builder.Services.AddSingleton<IOneTimeCodeProtection, OneTimeCodeProtection>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<IPasswordRecoveryService, PasswordRecoveryService>();
 builder.Services.AddScoped<IOperatorPasswordResetService, OperatorPasswordResetService>();
@@ -717,8 +724,14 @@ if (app.Environment.IsDevelopment())
         async (
             InitialPasswordRequest request,
             IAuthenticationService authenticationService,
+            AuthAccountLimiter limiter,
             CancellationToken cancellationToken) =>
         {
+            // Dev-only tooling: bounded per-account quota and never a
+            // password setter. It cannot overwrite an existing credential.
+            if (!limiter.TryAcquire("set-initial-password", request.Email, null))
+                return Results.Json(new { error = "Too many attempts. Please try again later." },
+                    statusCode: StatusCodes.Status429TooManyRequests);
             var success =
                 await authenticationService.SetInitialPasswordAsync(
                     request.Email,
@@ -750,6 +763,7 @@ SchoolPlatform.Api.Endpoints.AdmissionEndpoints.MapAdmissionEndpoints(app);
 SchoolPlatform.Api.Endpoints.AdmissionDocumentEndpoints.MapAdmissionDocumentEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.StaffEndpoints.MapStaffEndpoints(app);
+SchoolPlatform.Api.Endpoints.StaffPasswordRecoveryEndpoints.MapStaffPasswordRecoveryEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.StaffAvailabilityEndpoints.MapStaffAvailabilityEndpoints(app);
 
@@ -773,6 +787,7 @@ SchoolPlatform.Api.Endpoints.InventoryEndpoints.MapInventoryEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.FeesEndpoints.MapFeesEndpoints(app);
 
+SchoolPlatform.Api.Endpoints.AuthenticatedChangePasswordEndpoints.MapAuthenticatedChangePasswordEndpoints(app);
 SchoolPlatform.Api.Endpoints.AuthenticationRecoveryEndpoints.MapAuthenticationRecoveryEndpoints(app);
 SchoolPlatform.Api.Endpoints.PlatformAdminEndpoints.MapPlatformAdminEndpoints(app);
 

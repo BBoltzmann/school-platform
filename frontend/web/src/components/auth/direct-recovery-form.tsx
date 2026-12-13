@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { directResetPayload, loginDestination, PASSWORD_DESCRIPTION } from "@/lib/auth/recovery";
 
 // TEMPORARY recovery-code UI. The code is entered by the operator, never configured here.
-export function DirectRecoveryForm({ initialTenantSlug = "antioch-college" }: { initialTenantSlug?: string }) {
+export function DirectRecoveryForm({ initialTenantSlug = "" }: { initialTenantSlug?: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -35,7 +35,7 @@ export function DirectRecoveryForm({ initialTenantSlug = "antioch-college" }: { 
   return <form onSubmit={submit} className="space-y-5">
     <label className="block space-y-2"><span>Email address</span>
       <Input name="email" type="email" autoComplete="email" maxLength={320}
-        defaultValue={initialTenantSlug === "antioch-college" ? "antiochcollege41@gmail.com" : ""} required />
+        defaultValue="" required />
     </label>
     <label className="block space-y-2"><span>School slug</span>
       <Input name="tenantSlug" defaultValue={initialTenantSlug} minLength={3} maxLength={100} pattern="[a-z0-9]+(-[a-z0-9]+)*" required />

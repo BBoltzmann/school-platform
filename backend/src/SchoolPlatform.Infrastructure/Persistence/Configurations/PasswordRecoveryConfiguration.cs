@@ -12,6 +12,8 @@ public sealed class PasswordResetTokenConfiguration : IEntityTypeConfiguration<P
         builder.ToTable("password_reset_tokens");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+        builder.Property(x => x.Purpose).HasMaxLength(64).IsRequired();
+        builder.Property(x => x.Attempts).IsRequired();
         builder.HasIndex(x => x.TokenHash).IsUnique();
         builder.HasIndex(x => new { x.UserId, x.UsedAtUtc });
         builder.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);

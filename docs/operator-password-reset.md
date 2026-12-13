@@ -8,8 +8,8 @@ From the repository root, run a safe inspection first:
 
 ```sh
 dotnet run --project backend/src/SchoolPlatform.Operator -- reset-school-user-password \
-  --school-slug antioch-primary-school \
-  --email antiochschools210@gmail.com \
+  --school-slug <school-slug> \
+  --email <staff-email> \
   --dry-run
 ```
 
@@ -24,8 +24,8 @@ operator workstation. Do not copy a database URL into source or logs:
 railway run --service <backend-service> \
   dotnet run --project backend/src/SchoolPlatform.Operator -- \
   reset-school-user-password \
-  --school-slug antioch-primary-school \
-  --email antiochschools210@gmail.com
+  --school-slug <school-slug> \
+  --email <staff-email>
 ```
 
 The command prompts for the password interactively. Run the dry-run first and

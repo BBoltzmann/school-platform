@@ -11,8 +11,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SchoolPlatform.Api.Services;
-using SchoolPlatform.Application.Email;
 using SchoolPlatform.Application.Authentication;
+using SchoolPlatform.Application.Email;
 using SchoolPlatform.Infrastructure.Authentication;
 using System.Security.Cryptography;
 using SchoolPlatform.Application.Platform;
@@ -30,6 +30,7 @@ public sealed class TestClock : TimeProvider
 public sealed class TestEmailSender : IEmailSender
 {
     public List<(string Email, Uri Url)> Messages { get; } = [];
+    public List<(string Email, string Code, string SchoolName)> OneTimeCodes { get; } = [];
     public bool Fail { get; set; }
     public Task SendPasswordResetAsync(string email, Uri resetUrl, CancellationToken cancellationToken = default)
     {
@@ -38,9 +39,16 @@ public sealed class TestEmailSender : IEmailSender
         return Task.CompletedTask;
     }
     public string LatestToken => Messages.Last().Url.Query.Split("token=")[1];
+    public Task SendOneTimeCodeAsync(string email, string code, string schoolName, CancellationToken cancellationToken = default)
+    {
+        if (Fail) throw new InvalidOperationException("Test delivery failure");
+        OneTimeCodes.Add((email, code, schoolName));
+        return Task.CompletedTask;
+    }
+    public string LatestCode => OneTimeCodes.Last().Code;
 }
 
-public sealed class AuthenticationFactory(bool allowSignup = true, bool directResetEnabled = false) : WebApplicationFactory<Program>
+public sealed class AuthenticationFactory(bool allowSignup = true, bool directResetEnabled = false, bool oneTimeCodeConfigured = true) : WebApplicationFactory<Program>
 {
     private readonly SqliteConnection connection = new("Data Source=:memory:");
     private readonly string? postgresSocket = Environment.GetEnvironmentVariable("SCHOOL_AUTH_TEST_POSTGRES_SOCKET");
@@ -52,6 +60,7 @@ public sealed class AuthenticationFactory(bool allowSignup = true, bool directRe
     public ResetReadBarrier ResetBarrier { get; } = new();
     public TestClock Clock { get; } = new();
     public TestEmailSender Email { get; } = new();
+    public string OneTimeCodeHmacKey => "test-only-hmac-key-with-at-least-sixty-four-characters-000000000";
     public const string OldPassword = "Original-password-123";
     public const string NewPassword = "Replacement-password-456";
     public const string AdminEmail = "admin@antiochcollege.local";
@@ -106,6 +115,12 @@ public sealed class AuthenticationFactory(bool allowSignup = true, bool directRe
                 var postgresBuilder = new NpgsqlConnectionStringBuilder(postgresConnection) { Database = databaseName, Pooling = false };
                 services.AddDbContext<SchoolPlatformDbContext>(options => options.UseNpgsql(postgresBuilder.ConnectionString).AddInterceptors(ResetBarrier));
             }
+            services.RemoveAll<IOneTimeCodeProtection>();
+            services.AddSingleton<IOneTimeCodeProtection>(new OneTimeCodeProtection(name => name switch
+            {
+                "ONE_TIME_CODE_HMAC_KEY" => oneTimeCodeConfigured ? OneTimeCodeHmacKey : null,
+                _ => null,
+            }));
             services.RemoveAll<ITemporaryPasswordResetAccess>();
             services.AddSingleton<ITemporaryPasswordResetAccess>(new TemporaryPasswordResetAccess(name => name switch
             {

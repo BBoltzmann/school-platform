@@ -164,6 +164,26 @@ public sealed class AuthenticationRecoveryTests
     }
 
     [Fact]
+    public async Task ServiceNeverOverwritesAnExistingPassword()
+    {
+        // Regression test for the dev-only initial-password endpoint: the
+        // service must refuse to write a new hash over an existing credential.
+        using var factory = new AuthenticationFactory();
+        using var client = await factory.InitializeAsync();
+        using var scope = factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+
+        var overwrite = await service.SetInitialPasswordAsync(
+            AuthenticationFactory.AdminEmail, "Overwrite-password-123", CancellationToken.None);
+        Assert.False(overwrite);
+
+        // A caller that cannot reach the (dev-only) route still cannot change the credential.
+        var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(
+            AuthenticationFactory.AdminEmail, AuthenticationFactory.OldPassword, "antioch-college"));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+    }
+
+    [Fact]
     public async Task EnabledSignupCreatesSchoolCampusAndAdministratorWithAllBootstrapPermissions()
     {
         using var factory = new AuthenticationFactory();

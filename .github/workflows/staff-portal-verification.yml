@@ -176,6 +176,13 @@ jobs:
       SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
       E2E_API_URL: http://127.0.0.1:5221
       E2E_BASE_URL: http://127.0.0.1:3000
+      EMAIL_PROVIDER: smtp
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 2525
+      SMTP_FROM: noreply@school.test
+      SMTP_ENABLE_TLS: "false"
+      ONE_TIME_CODE_HMAC_KEY: isolated-e2e-only-hmac-key-with-128-bits-of-fictional-randomness
+      E2E_INBOX_DIR: /tmp/e2e-smtp-inbox
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -202,6 +209,11 @@ jobs:
             echo "::error title=Disposable PostgreSQL migration failed::$(tail -n 10 /tmp/e2e-migration.log | tr '\\n' ' ')"
           fi
           exit "$result"
+      - name: Start the isolated SMTP capture inbox
+        run: |
+          node frontend/web/e2e/smtp-inbox.mjs --port 2525 --dir /tmp/e2e-smtp-inbox > /tmp/e2e-inbox.log 2>&1 &
+          sleep 2
+          cat /tmp/e2e-inbox.log
       - name: Start isolated API
         run: |
           ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://0.0.0.0:5221 dotnet run --project backend/src/SchoolPlatform.Api --no-build > /tmp/e2e-api.log 2>&1 &
@@ -241,7 +253,8 @@ jobs:
         working-directory: frontend/web
         run: |
           set +e
-          npm run test:e2e 2>&1 | tee /tmp/e2e-playwright.log
+          # Staff-owned specs only: the finance spec belongs to finance-verification.yml.
+          npx playwright test staff-portal.spec.ts staff-admin-flows.spec.ts 2>&1 | tee /tmp/e2e-playwright.log
           result=${PIPESTATUS[0]}
           tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"
