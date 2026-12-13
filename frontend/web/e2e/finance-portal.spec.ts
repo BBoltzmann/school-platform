@@ -95,7 +95,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await discountSelect.selectOption({ label: "Browser Discount" });
   await expect(page.getByText(/Configured fixed amount/)).toBeVisible();
 
-  const picker = page.getByRole("combobox");
+  const picker = page.getByPlaceholder("Search by name or admission number", { exact: true });
   await picker.click();
   await picker.fill("Ada");
   const option = page.getByRole("option", { name: /Ada Lovelace/ }).first();
@@ -110,7 +110,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(page.getByText("Discount applied to 1 student")).toBeVisible();
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
-  const accountPicker = page.getByRole("combobox");
+  const accountPicker = page.getByPlaceholder("Search students by name, class or number", { exact: true });
   await accountPicker.click();
   await accountPicker.fill("Ada");
   await page.getByRole("option", { name: /Ada Lovelace/ }).first().click();
@@ -118,7 +118,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(page.getByText("Browser Discount —")).toBeVisible();
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
-  const secondPicker = page.getByRole("combobox");
+  const secondPicker = page.getByPlaceholder("Search students by name, class or number", { exact: true });
   await secondPicker.click();
   await secondPicker.fill("Ayo");
   await page.getByRole("option", { name: /Ayo Obi/ }).first().click();
