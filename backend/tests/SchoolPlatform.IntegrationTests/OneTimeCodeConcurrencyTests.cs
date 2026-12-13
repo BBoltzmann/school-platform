@@ -51,8 +51,9 @@ public sealed class OneTimeCodeConcurrencyTests
         var oldLogin = await client.PostAsJsonAsync("/api/auth/login",
             new LoginRequest(AuthenticationFactory.AdminEmail, AuthenticationFactory.OldPassword, "antioch-college"));
         Assert.NotEqual(HttpStatusCode.OK, oldLogin.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, await client.PostAsJsonAsync("/api/auth/login",
-            new LoginRequest(AuthenticationFactory.AdminEmail, AuthenticationFactory.NewPassword, "antioch-college")));
+        var newLogin = await client.PostAsJsonAsync("/api/auth/login",
+            new LoginRequest(AuthenticationFactory.AdminEmail, AuthenticationFactory.NewPassword, "antioch-college"));
+        Assert.Equal(HttpStatusCode.OK, newLogin.StatusCode);
     }
 
     [PostgresFact]
