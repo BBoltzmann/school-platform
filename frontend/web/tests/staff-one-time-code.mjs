@@ -54,10 +54,12 @@ test('staff reset payload enforces the code shape, password policy and confirmat
   data.set('newPassword', 'Replacement password 123');
   data.set('confirmPassword', 'Replacement password 123');
   assert.ok(recovery.oneTimeCodeResetPayload(data).error);
-  data.set('code', 'A1B2C3D4E5F60718293A4B5C6D7E8F9A0B1C2D3E4F5A6B7C8D9E0F1A2B3C4D5A');
+  data.set('code', '12345'); // too short
+  assert.ok(recovery.oneTimeCodeResetPayload(data).error);
+  data.set('code', '123456');
   const payload = recovery.oneTimeCodeResetPayload(data);
-  assert.equal(payload.body.code.length, 64);
-  assert.match(payload.body.code, /^[A-F0-9]{64}$/); // upper-cased
+  assert.equal(payload.body.code.length, 6);
+  assert.match(payload.body.code, /^[0-9]{6}$/);
   assert.equal(payload.body.newPassword, 'Replacement password 123');
   data.set('confirmPassword', 'different password 123');
   assert.equal(recovery.oneTimeCodeResetPayload(data).error, 'Passwords do not match.');
@@ -77,7 +79,7 @@ test('staff request BFF forwards only email and school to the backend', async ()
 });
 
 test('staff reset BFF forwards the code and new password; success returns only tenantSlug and clears session', async () => {
-  const body = { email: 'staff@school.example', tenantSlug: 'antioch-college', code: 'A'.repeat(64), newPassword: 'Replacement password 123' };
+  const body = { email: 'staff@school.example', tenantSlug: 'antioch-college', code: '123456', newPassword: 'Replacement password 123' };
   const post = handler({ NODE_ENV: 'production' }, async (url, options) => {
     assert.equal(url, `${origin}/api/auth/one-time-code/reset`);
     assert.deepEqual(JSON.parse(options.body), body);
@@ -110,7 +112,7 @@ test('staff request BFF rejects cross-origin and malformed requests', async () =
 
 test('one-time-code reset rejects malformed tenantSlugs', async () => {
   const post = handler({}, async () => Response.json({ tenantSlug: '//attacker.example' }));
-  const response = await post(request({ email: 'staff@school.example', tenantSlug: 'antioch-college', code: 'A'.repeat(64), newPassword: 'Replacement password 123' }), 'one-time-code-reset');
+  const response = await post(request({ email: 'staff@school.example', tenantSlug: 'antioch-college', code: '123456', newPassword: 'Replacement password 123' }), 'one-time-code-reset');
   assert.equal(response.status, 502);
   assert.equal(response.headers.get('set-cookie'), null);
 });
@@ -162,4 +164,23 @@ test('staff login links to the staff one-time-code reset page, never the operato
   assert.match(staff, /portal="staff"/);
   const admin = fs.readFileSync(new URL('../src/app/schools/[schoolSlug]/admin/login/page.tsx', import.meta.url), 'utf8');
   assert.match(admin, /portal="admin"/);
+});
+
+test('staff login hides the reset link when the gated API is unavailable', () => {
+  const { LoginForm } = load('src/components/auth/login-form.tsx', {}, undefined, {
+    react: React,
+    'next/link': { default: (props) => React.createElement('a', { ...props, href: props.href }) },
+    '@/components/ui/button': { Button: props => React.createElement('button', props) },
+    '@/components/ui/input': { Input: props => React.createElement('input', props) },
+    '@/lib/portal-routes': { schoolHomeForRoles: () => null },
+    'next/navigation': { useRouter: () => ({ replace() {} }) },
+    'lucide-react': new Proxy({}, { get: () => props => React.createElement('span', props, null) }),
+    'react/jsx-runtime': jsxRuntime,
+  });
+  const htmlHidden = renderToStaticMarkup(React.createElement(LoginForm, { initialTenantSlug: 'antioch-college', tenantLocked: true, portal: 'staff', showResetLink: false }));
+  const htmlShown = renderToStaticMarkup(React.createElement(LoginForm, { initialTenantSlug: 'antioch-college', tenantLocked: true, portal: 'staff', showResetLink: true }));
+  assert.doesNotMatch(htmlHidden, /staff\/reset-password/);
+  assert.doesNotMatch(htmlHidden, /Forgot password/);
+  assert.match(htmlShown, /staff\/reset-password/);
+  assert.match(htmlShown, /Forgot password/);
 });

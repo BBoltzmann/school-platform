@@ -60,7 +60,7 @@ public sealed class SmtpEmailSender(IWebHostEnvironment environment, ILogger<Smt
     {
         await SendAsync(email,
             $"Your {schoolName} one-time reset code",
-            $"A one-time reset code was requested for your {schoolName} account.\n\nYour one-time code is: {code}\n\nEnter this code in the staff reset form for your school. It expires in 30 minutes and can be used once. If you did not request this, ignore this email.",
+            $"A one-time reset code was requested for your {schoolName} account.\n\nYour one-time code is: {code}\n\nEnter this code in the staff reset form for your school. It expires in 10 minutes and can be used once. If you did not request this, ignore this email.",
             cancellationToken);
     }
 }

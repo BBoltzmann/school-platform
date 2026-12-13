@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { schoolHomeForRoles } from "@/lib/portal-routes";
 
-export function LoginForm({ initialTenantSlug = "", tenantLocked = false, portal = "admin", }: { initialTenantSlug?: string; tenantLocked?: boolean; portal?: "admin" | "staff"; successPath?: string }) {
+export function LoginForm({ initialTenantSlug = "", tenantLocked = false, portal = "admin", showResetLink = true, }: { initialTenantSlug?: string; tenantLocked?: boolean; portal?: "admin" | "staff"; showResetLink?: boolean; successPath?: string }) {
   const [tenantSlug, setTenantSlug] = useState(initialTenantSlug);
 
   const [email, setEmail] = useState("");
@@ -122,14 +122,14 @@ export function LoginForm({ initialTenantSlug = "", tenantLocked = false, portal
             Password
           </label>
 
-          <Link
+          {showResetLink && <Link
             href={portal === "staff" && tenantSlug.trim()
               ? `/schools/${encodeURIComponent(tenantSlug.trim().toLowerCase())}/staff/reset-password`
               : `/forgot-password?${new URLSearchParams({ tenantSlug })}`}
             className="text-xs font-medium text-muted-foreground hover:text-foreground"
           >
             Forgot password?
-          </Link>
+          </Link>}
         </div>
 
         <div className="relative">

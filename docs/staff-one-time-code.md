@@ -1,9 +1,9 @@
 # Staff one-time-code password recovery
 
-Staff members now reset a forgotten password through a school-scoped, emailed
+Staff members reset a forgotten password through a school-scoped, emailed
 one-time-code flow. The staff form carries the school from the staff login page
 and asks the staff member to enter their own email. The staff form never asks for
-the shared operator code and never hard-codes an email address.
+the shared operator recovery code and never hard-codes an email address.
 
 This flow is distinct from:
 - the **temporary operator recovery flow** (`/forgot-password`,
@@ -18,64 +18,157 @@ cross-route.
 
 1. Staff login page (`/schools/[schoolSlug]/staff/login`) renders `LoginForm`
    with `portal="staff"`. Its **Forgot password?** link goes to
-   `/schools/[schoolSlug]/staff/reset-password`.
-2. The reset page renders `StaffPortalReset`, which carries the school slug from
-   the page path (from staff login) and renders `OneTimeCodeForm`. The school is
-   shown as a locked, carried value; the staff member enters their own email.
+   `/schools/[schoolSlug]/staff/reset-password`. The page first checks the
+   backend feature gate (`GET /api/auth/one-time-code/health`, same origin, no
+   credentials) and hides the Forgot-password link when the API is unavailable
+   (fail-closed). The health endpoint answers `200 {available:true}` only when
+   the one-time-code keyed protection is configured; otherwise it answers
+   `503 {available:false}`. Vercel auto-deploys master while Railway may not
+   have the updated API deployed yet, so the link must not appear before the
+   API can serve the flow.
+2. The reset page renders `StaffPortalReset`, which carries the school slug
+   from the page path (from staff login) and renders `OneTimeCodeForm`. The
+   school is shown as a locked, carried value; the staff member enters their own
+   email.
 3. The staff form posts to `/api/auth/staff-password-reset/request` with
    `{ email, tenantSlug }`. The BFF forwards only those two fields to the
    backend — it strips any other field (including any operator code, which the
    form never contains).
 4. The backend endpoint validates the shape and routes to the recovery service.
    The service validates a single active user/tenant/membership **in that
-   school** and, if the user is eligible, creates a hash-only one-time token
-   (32 random bytes, 30-minute expiry, single use, never stored in plaintext,
-   never stored in any queue, never logged) and emails it to the staff member's
-   own mailbox via the configured SMTP provider. Service failures are caught and
-   swallowed so the response is always the generic, enumeration-safe message:
-   `If an account exists, a one-time code has been sent.` A one-minute per-user
-   delivery cooldown bounds repeated sends. Delivery is best-effort and immediate
-   (not durable retry), so the staff member can simply resend.
+   school** and, if the user is eligible, generates a **cryptographically
+   random 6-digit numeric code** (`RandomNumberGenerator.GetInt32(100_000,
+   1_000_000)` formatted to 6 digits). It stores only the **keyed,
+   purpose-tagged HMAC-SHA256** of the code (never the raw code) scoped to the
+   account, school, and purpose (`one-time-code`). It emails the code to the
+   staff member's own mailbox via the configured SMTP provider. Service failures
+   are caught and swallowed so the response is always the generic,
+   enumeration-safe message:
+   `If an account exists, a one-time code has been sent.` Delivery is
+   best-effort and immediate (not durable retry), so the staff member can simply
+   resend.
 5. The staff member pastes the emailed code into the same form, along with a new
    password. The form posts `{ email, tenantSlug, code, newPassword }` to
    `/api/auth/staff-password-reset/reset`.
-6. The backend validates the password policy, normalizes/upper-cases the code,
-   and uses a serializable transaction that: finds the hash-only token, checks
-   the staff email **matches the account that owns the code**, checks the
-   tenant/membership/school, hashes the password, rotates the security stamp,
-   and invalidates all outstanding reset tokens for the user. On success it
-   returns only the authenticated recovery tenant slug.
+6. The backend validates the password policy, normalizes the code (exactly 6
+   ASCII digits), and uses a serializable transaction that: finds the token,
+   checks the staff email **matches the account that owns the code**, checks the
+   tenant/membership/school, verifies the keyed hash with a constant-time
+   comparison, rotates the security stamp (revokes pre-reset sessions),
+   marks the token used (single use), invalidates all outstanding reset tokens
+   for the user, and commits atomically. A wrong code burns one verification
+   attempt (persisted and committed inside the same transaction). At 5
+   attempts the token is retired. On success it returns only the authenticated
+   recovery tenant slug.
 7. The BFF clears the old HttpOnly session cookie and returns `{ tenantSlug }`.
    The form redirects to `/schools/[schoolSlug]/staff/login?setup=success`.
 8. The next login uses the new password and a fresh session. Old JWTs carry the
    retired security stamp and fail validation.
 
-Codes never leave the service layer in logs or responses; emails contain the raw
-code (32 random bytes, base-16 hex, 64 characters) and nothing else. The same
-hash-only token store is shared with the retained reset-link/setup flows, so a
-token consumed by either flow is invalid for the other too. That is intentional:
-both flows are password resets for the same account.
+The raw code travels once, in the emailed message, and is never persisted,
+logged, or returned by any endpoint. Codes expire in 10 minutes and can be used
+exactly once.
 
 ## Security & isolation
 
+- **Keyed storage**: `ONE_TIME_CODE_HMAC_KEY` (required, 32–1024 characters). The
+  database stores only `HMAC-SHA256(key, "one-time-code\0<code>")` — the purpose
+  tag is part of the HMAC input so a reset-link token can never hash identically
+  to a staff one-time code, and vice versa. The key is read from the environment
+  only and is never logged. If the key is missing/invalid the issuance path is
+  fail-closed (no token is issued, no email is sent) and the health endpoint
+  answers 503.
+- **Bound to account, school, and purpose**: a one-time token's `UserId`,
+  `TenantId`, and `Purpose` are all required and are part of the lookup and
+  verification. A code issued for one school cannot reset an account that is not
+  an active member of that school; a code issued for the reset-link purpose
+  cannot be used for the one-time-code purpose (and vice versa).
+- **Cross-replica, cross-restart limits** (database-backed, not in-memory):
+  - Resend cooldown: at most one live one-time-code token within 60 seconds
+    (`ResendCooldownSeconds = 60`) — verified against the live pending row.
+  - Issuance cap: at most `MaxSendsPerHour = 10` one-time codes per user per
+    hour.
+  - Verification attempts: at most `MaxAttempts = 5` wrong attempts before a
+    token is retired. Attempts are persisted and committed inside the reset
+    transaction, so they hold across replicas and restarts. The separate
+    delivery limit covers resend only; the reset endpoint's attempt limit is
+    independent.
 - Codes are scoped to one school: a code issued in one school cannot reset an
   account that is not an active member of that school.
 - Unknown, inactive, wrong-tenant, and already-expired users/codes all return the
-  same generic response shape; the email is never sent and no code is issued.
-- The frontend never contains a shared recovery secret; the staff form renders no
-  shared operator code input and no pre-filled email.
-- The shared `AuthAccountLimiter` `recovery` quota (3 per 15 minutes per
-  email/school pair) applies. The `auth` route ceiling (120/minute) also applies.
+  same generic response shape; no code is issued and nothing is sent.
+- The frontend never contains a shared recovery secret; the staff form renders
+  no shared operator code input and no pre-filled email.
+- The shared `AuthAccountLimiter` `recovery` quota does not apply to the
+  one-time-code path (the durable 60-second resend cooldown and the hourly per-
+  user cap above are the strict controls). The instance-wide `auth` ceiling
+  (120/minute) still applies.
 - SMTP delivery configuration remains environment-only (`EMAIL_PROVIDER`,
   `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
-  `SMTP_ENABLE_TLS`). No new Vercel or Railway environment variables are required;
-  the existing SMTP variables are reused.
+  `SMTP_ENABLE_TLS`). No new Vercel and Railway environment variables besides the
+  required `ONE_TIME_CODE_HMAC_KEY`; the existing SMTP variables are reused.
+- Cross-replica note: issuance decisions read the database's pending tokens
+  inside the same data source, so a burst of requests across replicas cannot
+  exceed the hourly cap; the reset path reads and updates the same row inside a
+  serializable transaction, and a stale attempt counter loses to the commit.
+
+## Migration
+
+- **Already required before PR #6**: `20260909194530_AddPasswordRecovery`
+  (`SecurityStamp` on `users`; `password_recovery_jobs`; `password_reset_tokens`
+  table with `UserId`, `TenantId`, `TokenHash`, `ExpiresAtUtc`, `CreatedAtUtc`,
+  `UsedAtUtc`, shared indexes).
+- **New in PR #6**: `20261213100000_AddPurposeAndAttemptsToPasswordResetTokens`
+  (see `backend/src/SchoolPlatform.Infrastructure/Persistence/Migrations/`).
+  It adds two columns to `password_reset_tokens` only:
+  - `Purpose` (`character varying(64)`, **required**, backfilled with the default
+    `'reset-link'` for existing rows — every prior token was a reset link),
+  - `Attempts` (`integer`, **required**, default `0`).
+
+  It does **not** touch `reset-link` or the operator flows. `Down` drops both
+  columns. The table's unique `TokenHash` index and `(UserId, UsedAtUtc)` index
+  are unchanged. A new lookup index on `(UserId, Purpose, UsedAtUtc)` is a
+  deferred optimization and is intentionally not claimed as part of this PR.
+
+The release procedure on the disposable PostgreSQL is:
+
+```bash
+dotnet ef database update \
+  --project backend/src/SchoolPlatform.Infrastructure \
+  --startup-project backend/src/SchoolPlatform.Api
+```
+
+which applies `20261213100000_AddPurposeAndAttemptsToPasswordResetTokens` after the
+pre-existing migrations. The e2e workflow runs the exact same command against a
+disposable `postgres:17` service as part of the full-flow verification.
+
+Server-side settings, by name only (no values, no secrets):
+
+- `ONE_TIME_CODE_HMAC_KEY` — **new, required** (32–1024 characters). Absence is fail-closed.
+- `EMAIL_PROVIDER`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+  `SMTP_ENABLE_TLS` — existing, reused (TLS + credential requirements apply in production).
+- `PASSWORD_RESET_BASE_URL` — existing, for the reset-link flow (unchanged).
+- `ALLOW_PUBLIC_SCHOOL_SIGNUP` — existing, for public school signup (unchanged).
+- `TEMP_PASSWORD_RESET_ENABLED` / `TEMP_PASSWORD_RESET_CODE` — existing, operator-only, unaffected.
+- Frontend env (Vercel): `SCHOOL_PLATFORM_API_URL`, `ALLOW_PUBLIC_SCHOOL_SIGNUP`.
 
 ## Rollback / disable
 
 Disable by removing the staff reset page routes and the `staff-password-reset/*`
-BFF routes. The backend endpoints are additive and can be left deployed (they are
-reachable but unused). The operator and reset-link flows are unaffected.
+BFF routes, and by setting `ONE_TIME_CODE_HMAC_KEY` to an empty value (fail-closed)
+or removing the health endpoint gate. Railway keeps serving the old reset-link
+endpoints untouched. The operator and reset-link flows are unaffected.
+
+## Rollback steps (before merge)
+
+1. Revert the Vercel-deployed frontend (or set `SCHOOL_PLATFORM_API_URL` back to the
+   previous API so the frontend gate hides the link). The backend gate fails closed: with
+   the API unavailable, staff login never shows the Forgot-password link.
+2. On Railway, set `ONE_TIME_CODE_HMAC_KEY` to an empty value (or remove the health gate);
+   the health endpoint then answers 503 and the frontend hides the link everywhere.
+3. If the migration is applied, leave it in place (harmless: it adds two required columns
+   that only the staff one-time-code path populates); do not drop or re-create `password_reset_tokens`.
+4. The old reset-link and operator flows are untouched and remain usable.
 
 ## Changed files
 
@@ -83,22 +176,29 @@ Paths are relative to the repository root.
 
 | File | Change |
 | --- | --- |
-| `backend/src/SchoolPlatform.Application/Authentication/RecoveryContracts.cs` | Adds `OneTimeCodeResetRequest` and `IPasswordRecoveryService` one-time-code methods. |
-| `backend/src/SchoolPlatform.Application/Email/IEmailSender.cs` | Adds `SendOneTimeCodeAsync` (code in body, never a shared operator credential). |
-| `backend/src/SchoolPlatform.Infrastructure/Authentication/PasswordRecoveryService.cs` | Implements school-scoped code issuance, transactional code reset, and shared password/token/stamp update. |
-| `backend/src/SchoolPlatform.Api/Services/SmtpEmailSender.cs` | Adds the one-time-code email template; extracts shared SMTP config/send path (existing reset-link behavior unchanged). |
-| `backend/src/SchoolPlatform.Api/Endpoints/AuthenticationRecoveryEndpoints.cs` | Adds `POST /api/auth/one-time-code/request` and `POST /api/auth/one-time-code/reset`. |
-| `backend/tests/SchoolPlatform.IntegrationTests/AuthenticationFactory.cs` | Test email sender records one-time-code messages. |
-| `backend/tests/SchoolPlatform.IntegrationTests/OneTimeCodeResetTests.cs` | Covers identical generic responses, issuance, delivery failure, expiry, single-use, cross-school rejection, rate limiting and session revocation. |
-| `frontend/web/src/components/auth/one-time-code-form.tsx` | Staff form: carried school, own email, code + new password, staff-login redirect. |
-| `frontend/web/src/components/auth/staff-portal-reset.tsx` | Branded staff reset page shell. |
-| `frontend/web/src/app/schools/[schoolSlug]/staff/reset-password/page.tsx` | Server-rendered staff reset page (school from path). |
-| `frontend/web/src/components/auth/login-form.tsx` | `portal` prop; staff **Forgot password?** link goes to the staff reset page. |
-| `frontend/web/src/components/auth/school-portal-login.tsx` | Passes `portal` through to `LoginForm`. |
-| `frontend/web/src/app/schools/[schoolSlug]/staff/login/page.tsx` | Accepts `setup=success` so the post-reset banner renders. |
+| `backend/src/SchoolPlatform.Application/Authentication/OneTimeCodeContracts.cs` | New: `IOneTimeCodeProtection` (`IsConfigured`, `Protect`, `Verify`). |
+| `backend/src/SchoolPlatform.Infrastructure/Authentication/OneTimeCodeProtection.cs` | New: keyed, purpose-tagged HMAC-SHA256 protection; 6-digit numeric codes (10-minute expiry; 60-second resend cooldown; ≤10 sends/user/hour; 5-attempt consumption). |
+| `backend/src/SchoolPlatform.Application/Authentication/RecoveryContracts.cs` / `OneTimeCodeContracts.cs` | One-time-code request/reset contracts. |
+| `backend/src/SchoolPlatform.Infrastructure/Authentication/PasswordRecoveryService.cs` | School-scoped code issuance (fail-closed), keyed hash storage, purpose binding, 60s resend cooldown + hourly cap, atomic single-use consumption, session revocation. |
+| `backend/src/SchoolPlatform.Domain/Identity/PasswordResetToken.cs` | `Purpose` + `Attempts` (bound to account/school/purpose); `IncrementAttempts`; `MarkUsed`. |
+| `backend/src/SchoolPlatform.Api/Services/SmtpEmailSender.cs` | `SendOneTimeCodeAsync` (6-digit code in the body, never logged). |
+| `backend/src/SchoolPlatform.Api/Endpoints/AuthenticationRecoveryEndpoints.cs` | `GET /one-time-code/health` (gated); `POST /one-time-code/request` and `/reset` (both purpose-scoped). |
+| `backend/src/SchoolPlatform.Infrastructure/Persistence/Configurations/PasswordRecoveryConfiguration.cs` | Purpose (required, ≤64) + Attempts (required). |
+| `backend/src/SchoolPlatform.Infrastructure/Persistence/Migrations/20261213100000_AddPurposeAndAttemptsToPasswordResetTokens.cs` | New migration (see `## Migration`). |
+| `backend/src/SchoolPlatform.Infrastructure/Persistence/Migrations/SchoolPlatformDbContextModelSnapshot.cs` | Snapshot for the two new columns. |
+| `backend/tests/SchoolPlatform.IntegrationTests/AuthenticationFactory.cs` | `IOneTimeCodeProtection` test double (keyed). |
+| `backend/tests/SchoolPlatform.IntegrationTests/OneTimeCodeResetTests.cs` | 13 integration tests (generic responses, issuance, delivery failure, expiry, single-use, cross-school rejection, attempt limit, health gate). |
+| `frontend/web/src/lib/api/one-time-code.ts` | `oneTimeCodeAvailable()` — backend health gate (same origin, no credentials, fail-closed). |
+| `frontend/web/src/app/schools/[schoolSlug]/staff/login/page.tsx` | Hides the staff Forgot-password link when the gate is unavailable (`showResetLink`). |
+| `frontend/web/src/components/auth/school-portal-login.tsx` | Threads `showResetLink` to `LoginForm`. |
+| `frontend/web/src/components/auth/login-form.tsx` | Renders Forgot-password link only when `showResetLink`. |
+| `frontend/web/src/components/auth/one-time-code-form.tsx` | Numeric 6-digit input + 10-minute hint. |
+| `frontend/web/src/lib/auth/recovery.ts` | Numeric-code payload validation. |
 | `frontend/web/src/app/api/auth/staff-password-reset/request/route.ts` | Same-origin BFF entry point. |
 | `frontend/web/src/app/api/auth/staff-password-reset/reset/route.ts` | Same-origin BFF entry point. |
-| `frontend/web/src/lib/api/public-auth.ts` | Maps the two actions, strips non-allowlisted fields, handles the generic response and cookie clearing on reset. |
-| `frontend/web/src/lib/auth/recovery.ts` | Adds one-time-code message, request/reset payload validation, and normalization. |
-| `frontend/web/tests/staff-one-time-code.mjs` | Tests the staff form (no shared code, no hard-coded email, carried school), payload validation, BFF forwarding/sanitization and link routing. |
+| `frontend/web/src/lib/api/public-auth.ts` | Maps the two actions, strips non-allowlisted fields, cookie clearing on reset. |
+| `frontend/web/tests/staff-one-time-code.mjs` | 117/117 tests (staff form, payloads, BFF forwarding/sanitization, link routing, health gate). |
+| `frontend/web/e2e/smtp-inbox.mjs` | Isolated SMTP capture inbox for e2e (never logs bodies). |
+| `frontend/web/e2e/staff-one-time-code-flow.mjs` | End-to-end drive: login -> reset link -> code request -> isolated-inbox code (never logged) -> wrong/expired/reused/cross-school codes -> resend/attempt limits -> reset -> old password + pre-reset session rejected -> new password signs in. |
+| `.github/workflows/staff-one-time-code-e2e.yml` | GitHub Actions: real ASP.NET API + real frontend + disposable PostgreSQL + isolated SMTP capture inbox. |
 | `docs/staff-one-time-code.md` | This file. |

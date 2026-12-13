@@ -80,8 +80,8 @@ export function OneTimeCodeForm({ schoolSlug }: { schoolSlug: string }) {
     {stage === "reset" && <>
       <p role="status" className="rounded-md bg-muted p-4 text-sm">{message}</p>
       <label className="block space-y-2"><span>One-time code</span>
-        <Input name="code" type="password" autoComplete="one-time-code" maxLength={64} required />
-        <span className="text-xs text-muted-foreground">Paste the code from the reset email sent to your staff account. It expires in 30 minutes and can be used once.</span>
+        <Input name="code" type="text" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" maxLength={6} placeholder="123456" required />
+        <span className="text-xs text-muted-foreground">Enter the six-digit code from the reset email sent to your staff account. It expires in 10 minutes and can be used once.</span>
       </label>
       <label className="block space-y-2"><span>New password</span>
         <Input name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required aria-describedby="one-time-code-password-requirements" />

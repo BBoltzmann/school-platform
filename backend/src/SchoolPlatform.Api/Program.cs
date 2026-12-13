@@ -209,6 +209,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<AuthAccountLimiter>();
 builder.Services.AddSingleton<ITemporaryPasswordResetAccess, TemporaryPasswordResetAccess>();
+builder.Services.AddSingleton<IOneTimeCodeProtection, OneTimeCodeProtection>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<IPasswordRecoveryService, PasswordRecoveryService>();
 builder.Services.AddScoped<IOperatorPasswordResetService, OperatorPasswordResetService>();

@@ -30,12 +30,16 @@ public static class AuthenticationRecoveryEndpoints
         }).RequireRateLimiting("direct-password-reset");
         // School-scoped staff flow: the one-time code is emailed to the staff member's
         // own mailbox and entered in the staff reset form. It is not an operator credential.
+        group.MapGet("/one-time-code/health", (IOneTimeCodeProtection protection) => protection.IsConfigured
+            ? Results.Ok(new { available = true })
+            : Results.Json(new { available = false }, statusCode: StatusCodes.Status503ServiceUnavailable));
         group.MapPost("/one-time-code/request", async (ForgotPasswordRequest request, IPasswordRecoveryService recovery,
-            AuthAccountLimiter limiter, CancellationToken cancellationToken) =>
+            CancellationToken cancellationToken) =>
         {
-            if (!limiter.TryAcquire("recovery", request.Email, request.TenantSlug))
-                return Results.Json(new { error = "Too many attempts. Please try again later." }, statusCode: 429);
             // Validate shape only; delivery is best-effort and never leaks account existence.
+            // The limiter is intentionally absent here: the durable, database-backed
+            // resend cooldown and hourly cap in the service are the strict,
+            // cross-replica, cross-restart controls for this endpoint.
             if (AuthInput.EmailIsValid(request.Email) && AuthInput.SlugIsValid(request.TenantSlug?.Trim().ToLowerInvariant()))
             {
                 try

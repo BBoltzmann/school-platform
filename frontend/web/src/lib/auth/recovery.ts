@@ -37,11 +37,11 @@ export function oneTimeCodeRequestPayload(data: FormData):
 
 export function oneTimeCodeResetPayload(data: FormData):
   { error: string } | { body: { email: string; tenantSlug: string; code: string; newPassword: string } } {
-  const code = String(data.get("code") ?? "").trim().toUpperCase();
+  const code = String(data.get("code") ?? "").trim();
   const newPassword = String(data.get("newPassword") ?? "");
   const email = String(data.get("email") ?? "").trim().toLowerCase();
   const tenantSlug = String(data.get("tenantSlug") ?? "").trim().toLowerCase();
-  if (!/^[A-F0-9]{64}$/.test(code)) return { error: "Enter the one-time code from your email." };
+  if (!/^[0-9]{6}$/.test(code)) return { error: "Enter the six-digit one-time code from your email." };
   if (!validPassword(newPassword)) return { error: PASSWORD_DESCRIPTION };
   if (newPassword !== data.get("confirmPassword")) return { error: "Passwords do not match." };
   if (!email || email.length > 320 || !/^[^\s@]{1,64}@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "Enter a valid email address." };

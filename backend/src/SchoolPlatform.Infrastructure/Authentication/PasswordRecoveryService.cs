@@ -18,7 +18,8 @@ public sealed class PasswordRecoveryService(
     IEmailSender emailSender,
     IConfiguration configuration,
     TimeProvider clock,
-    ITemporaryPasswordResetAccess temporaryAccess) : IPasswordRecoveryService
+    ITemporaryPasswordResetAccess temporaryAccess,
+    IOneTimeCodeProtection oneTimeCodeProtection) : IPasswordRecoveryService
 {
     public async Task RequestAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
     {
@@ -44,7 +45,7 @@ public sealed class PasswordRecoveryService(
         var now = clock.GetUtcNow().UtcDateTime;
         // Bound mail volume for a known user without affecting the public response.
         if (await database.PasswordResetTokens.AnyAsync(x => x.UserId == identity.User.Id
-            && x.UsedAtUtc == null && x.CreatedAtUtc > now.AddMinutes(-1), cancellationToken)) return;
+            && x.Purpose == PasswordResetPurposes.ResetLink && x.UsedAtUtc == null && x.CreatedAtUtc > now.AddMinutes(-1), cancellationToken)) return;
 
         var rawToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, Hash(rawToken), now.AddMinutes(30));
@@ -146,8 +147,10 @@ public sealed class PasswordRecoveryService(
     }
 
     // School-scoped one-time-code recovery used by the staff portal. The code is
-    // emailed to the staff member's own mailbox and entered in the staff reset form.
-    // It is never a deployment-wide operator credential.
+    // a short, cryptographically generated numeric value emailed to the staff
+    // member's own mailbox and entered in the staff reset form. Only the keyed
+    // hash is stored, scoped to that school and this reset purpose. It is never
+    // an operator credential, and it is never logged, returned, or stored raw.
     public async Task RequestOneTimeCodeAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
     {
         var email = request.Email.Trim().ToLowerInvariant();
@@ -162,13 +165,32 @@ public sealed class PasswordRecoveryService(
         ).SingleOrDefaultAsync(cancellationToken);
         if (identity is null) return;
 
-        var now = clock.GetUtcNow().UtcDateTime;
-        // Bound mail volume for a known user without affecting the public response.
-        if (await database.PasswordResetTokens.AnyAsync(x => x.UserId == identity.User.Id
-            && x.UsedAtUtc == null && x.CreatedAtUtc > now.AddMinutes(-1), cancellationToken)) return;
+        // Fail closed: without keyed storage no code is issued and nothing is sent.
+        if (!oneTimeCodeProtection.IsConfigured) return;
 
-        var rawCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, Hash(rawCode), now.AddMinutes(30));
+        var now = clock.GetUtcNow().UtcDateTime;
+
+        // Persistent, cross-replica, cross-restart resend limits: one live code at
+        // most per 60-second resend cooldown and at most 10 issued codes per school per hour.
+        // The response is unchanged regardless of which limit fired.
+        if (await database.PasswordResetTokens.AnyAsync(x => x.UserId == identity.User.Id
+                && x.Purpose == PasswordResetPurposes.OneTimeCode && x.UsedAtUtc == null
+                && x.CreatedAtUtc > now.AddSeconds(-OneTimeCodeProtection.ResendCooldownSeconds), cancellationToken)) return;
+        if (await database.PasswordResetTokens.CountAsync(x => x.UserId == identity.User.Id
+                && x.Purpose == PasswordResetPurposes.OneTimeCode && x.CreatedAtUtc > now.AddHours(-1), cancellationToken)
+            >= OneTimeCodeProtection.MaxSendsPerHour) return;
+
+        var rawCode = RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString("D6");
+        var hash = oneTimeCodeProtection.Protect(rawCode);
+        var reset = new PasswordResetToken(identity.User.Id, identity.TenantId, hash,
+            now.AddMinutes(OneTimeCodeProtection.ExpiryMinutes), PasswordResetPurposes.OneTimeCode);
+
+        // At most one live staff code: retire every other pending one so an older
+        // emailed code cannot be used after a fresh request.
+        await database.PasswordResetTokens
+            .Where(x => x.UserId == identity.User.Id && x.Purpose == PasswordResetPurposes.OneTimeCode && x.UsedAtUtc == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAtUtc, now).SetProperty(x => x.UpdatedAtUtc, now), cancellationToken);
+
         database.PasswordResetTokens.Add(reset);
         await database.SaveChangesAsync(cancellationToken);
         try
@@ -179,40 +201,62 @@ public sealed class PasswordRecoveryService(
         {
             // A failed delivery must not leave a usable code or block the next attempt.
             await database.PasswordResetTokens.Where(x => x.Id == reset.Id)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAtUtc, now), CancellationToken.None);
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAtUtc, now).SetProperty(x => x.UpdatedAtUtc, now), CancellationToken.None);
             throw;
         }
     }
 
     public async Task<string?> ResetWithOneTimeCodeAsync(OneTimeCodeResetRequest request, CancellationToken cancellationToken = default)
     {
-        var code = request.Code?.Trim().ToUpperInvariant();
+        var code = request.Code?.Trim();
         if (!PasswordPolicy.IsValid(request.NewPassword)
-            || code is not { Length: 64 }
-            || !code.All(char.IsAsciiHexDigit)
+            || code is not { Length: OneTimeCodeProtection.CodeDigits }
+            || !code.All(char.IsAsciiDigit)
             || !AuthInput.EmailIsValid(request.Email)
             || !AuthInput.SlugIsValid(request.TenantSlug?.Trim().ToLowerInvariant())) return null;
+        if (!oneTimeCodeProtection.IsConfigured) return null;
+
         var email = request.Email.Trim().ToLowerInvariant();
         var slug = request.TenantSlug!.Trim().ToLowerInvariant();
-        var hash = Hash(code);
         var now = clock.GetUtcNow().UtcDateTime;
         await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         try
         {
-            var token = await database.PasswordResetTokens.AsNoTracking().SingleOrDefaultAsync(
-                x => x.TokenHash == hash && x.UsedAtUtc == null && x.ExpiresAtUtc > now, cancellationToken);
-            if (token is null) return null;
-            var user = await database.Users.SingleOrDefaultAsync(x => x.Id == token.UserId && x.IsActive && x.Email == email, cancellationToken);
-            var slugMatch = await (from tenant in database.Tenants
-                join membership in database.TenantMemberships on tenant.Id equals membership.TenantId
-                where tenant.Id == token.TenantId && tenant.Slug == slug && tenant.IsActive
-                    && membership.IsActive && membership.UserId == token.UserId
-                select tenant.Slug).SingleOrDefaultAsync(cancellationToken);
-            if (user is null || slugMatch is null) return null;
+            var identity = await (
+                from user in database.Users
+                join membership in database.TenantMemberships on user.Id equals membership.UserId
+                join tenant in database.Tenants on membership.TenantId equals tenant.Id
+                where user.Email == email && user.IsActive && membership.IsActive
+                    && tenant.Slug == slug && tenant.IsActive
+                select new { User = user, TenantId = tenant.Id, Slug = tenant.Slug }
+            ).SingleOrDefaultAsync(cancellationToken);
+            if (identity is null) return null;
 
-            await ChangePasswordAsync(user, request.NewPassword, now, cancellationToken);
+            // The single live staff one-time code (earliest creation is always
+            // retired when a newer one is issued; this is a belt-and-braces read).
+            var userId = identity.User.Id;
+            var token = await database.PasswordResetTokens
+                .Where(x => x.UserId == userId && x.Purpose == PasswordResetPurposes.OneTimeCode && x.UsedAtUtc == null)
+                .OrderByDescending(x => x.CreatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (token is null) return null;
+            if (token.ExpiresAtUtc <= now) return null; // expired: dead, no attempts consumed
+
+            if (!oneTimeCodeProtection.Verify(code, token.TokenHash))
+            {
+                // A wrong code burns a verification attempt, and the attempts are
+                // persisted inside this transaction (across replicas and restarts).
+                token.IncrementAttempts(now);
+                if (token.Attempts >= OneTimeCodeProtection.MaxAttempts) token.MarkUsed(now);
+                await database.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return null;
+            }
+
+            token.MarkUsed(now);
+            await ChangePasswordAsync(identity.User, request.NewPassword, now, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return slugMatch;
+            return identity.Slug;
         }
         catch (Exception exception) when (exception is PostgresException { SqlState: "40001" or "40P01" }
             || exception.InnerException is PostgresException { SqlState: "40001" or "40P01" })
