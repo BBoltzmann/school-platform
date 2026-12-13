@@ -130,7 +130,12 @@ jobs:
         run: |
           set -o pipefail
           node frontend/web/e2e/staff-one-time-code-flow.mjs 2>&1 | tee /tmp/e2e-flow.log
-          cat /tmp/e2e-flow.log >> "$GITHUB_STEP_SUMMARY"
+          code=${PIPESTATUS[0]}
+          cat /tmp/e2e-flow.log >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=Staff one-time-code flow failed::$(tail -c 1500 /tmp/e2e-flow.log | tr '\n' ' ' | head -c 9000)"
+          fi
+          exit "$code"
 
       - name: Publish run metadata
         if: always()
