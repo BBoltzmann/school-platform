@@ -112,8 +112,10 @@ public sealed class OneTimeCodeResetTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         using var scope = factory.Services.CreateScope();
         var tokens = await scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>().PasswordResetTokens.OrderBy(x => x.CreatedAtUtc).ToListAsync();
-        Assert.All(tokens, t => Assert.NotNull(t.UsedAtUtc));
         Assert.Equal(2, tokens.Count);
+        // The retired first code is dead; the freshly issued second code is still live.
+        Assert.NotNull(tokens[0].UsedAtUtc);
+        Assert.Null(tokens[1].UsedAtUtc);
     }
 
     [Fact]
