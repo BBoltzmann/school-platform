@@ -316,6 +316,12 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.getByPlaceholder("Fixed amount", { exact: true }).fill("15000");
   await page.getByRole("button", { name: "Create discount" }).click();
   await expect(page.getByText("Discount definition created.")).toBeVisible();
+  const definitionRow = page.locator("div.border-b.py-3").filter({ hasText: "Browser Discount" });
+  await definitionRow.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Edit fixed amount").fill("20000");
+  await definitionRow.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Discount definition updated. Previously applied amounts are unchanged.")).toBeVisible();
+  await expect(definitionRow).toContainText("20,000");
 
   const discountSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Choose discount" }) });
   await expect(discountSelect.locator("option", { hasText: "Browser Discount" })).toBeAttached();
@@ -332,7 +338,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(page.getByText(/Configured fixed amount/)).toBeVisible();
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByText(/1 students/)).toBeVisible();
-  await expect(page.getByText(/15,000 each/)).toBeVisible();
+  await expect(page.getByText(/20,000 each/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm and apply" }).click();
   await expect(page.getByText("Discount applied to 1 student")).toBeVisible();
 

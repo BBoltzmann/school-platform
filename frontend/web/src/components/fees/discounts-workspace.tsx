@@ -38,6 +38,11 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
     const [amount, setAmount] = useState("");
     const [description, setDescription] = useState("");
     const [creating, setCreating] = useState(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingName, setEditingName] = useState("");
+    const [editingAmount, setEditingAmount] = useState("");
+    const [editingDescription, setEditingDescription] = useState("");
+    const [savingEdit, setSavingEdit] = useState(false);
 
     const [definitionId, setDefinitionId] = useState("");
     const [audience, setAudience] = useState("Student");
@@ -135,6 +140,20 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
         } finally {
             setCreating(false);
         }
+    }
+
+    async function saveEdit(item: Discount) {
+        const value = Number(editingAmount);
+        if (!editingName.trim() || !Number.isFinite(value) || value <= 0) { setError("Enter a name and a positive fixed amount."); return; }
+        if (!window.confirm(`Update ${item.name} to ${value.toLocaleString()}? Existing applied discounts will remain unchanged.`)) return;
+        setSavingEdit(true); setError(null); setMessage(null);
+        try {
+            const response = await fetch(`/api/fees/discounts/${item.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: editingName.trim(), description: editingDescription.trim() || null, defaultAmount: value }) });
+            const result = await response.json();
+            if (!response.ok) { setError(result.error ?? "Unable to update discount."); return; }
+            setMessage("Discount definition updated. Previously applied amounts are unchanged."); setEditingId(null); await load();
+        } catch { setError("Unable to update discount."); }
+        finally { setSavingEdit(false); }
     }
 
     function overrideAmount(): number | null {
@@ -246,7 +265,14 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
                 <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{definitionsError}</div>
             ) : discounts.length === 0 ? (
                 <p className="mt-4 text-sm text-muted-foreground">No discounts have been defined.</p>
-            ) : discounts.map(item => <div className="flex items-center justify-between gap-4 border-b py-3 last:border-b-0" key={item.id}><div><p className="font-medium">{item.name}{!item.isActive ? <span className="ml-2 text-xs uppercase tracking-wide text-muted-foreground">Inactive</span> : null}</p><p className="text-sm text-muted-foreground">{item.description ?? "Fixed amount"}</p></div><span className="font-medium">{item.defaultAmount.toLocaleString()}</span></div>)}
+            ) : discounts.map(item => <div className="border-b py-3 last:border-b-0" key={item.id}>
+                {editingId === item.id ? <div className="grid gap-2 sm:grid-cols-2">
+                    <input aria-label="Edit discount name" className={inputClass} value={editingName} onChange={event => setEditingName(event.target.value)} />
+                    <input aria-label="Edit fixed amount" className={inputClass} inputMode="decimal" value={editingAmount} onChange={event => setEditingAmount(event.target.value)} />
+                    <input aria-label="Edit discount description" className={inputClass} value={editingDescription} onChange={event => setEditingDescription(event.target.value)} />
+                    <div className="flex gap-2"><Button onClick={() => void saveEdit(item)} disabled={savingEdit}>{savingEdit ? "Saving…" : "Save changes"}</Button><Button variant="outline" onClick={() => setEditingId(null)}>Cancel</Button></div>
+                </div> : <div className="flex items-center justify-between gap-4"><div><p className="font-medium">{item.name}{!item.isActive ? <span className="ml-2 text-xs uppercase tracking-wide text-muted-foreground">Inactive</span> : null}</p><p className="text-sm text-muted-foreground">{item.description ?? "Fixed amount"}</p></div><div className="flex items-center gap-3"><span className="font-medium">{item.defaultAmount.toLocaleString()}</span>{canConfigure && item.isActive && <Button variant="outline" onClick={() => { setEditingId(item.id); setEditingName(item.name); setEditingDescription(item.description ?? ""); setEditingAmount(String(item.defaultAmount)); }}>Edit</Button>}</div></div>}
+            </div>)}
         </section>
 
         <section className="space-y-6">

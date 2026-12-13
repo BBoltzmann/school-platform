@@ -38,8 +38,10 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await expect(jss2Card).not.toContainText("E2E-J1");
 
   await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`);
-  await expect(page.getByLabel("Class")).toHaveValue(fixture.class1);
-  await expect(page.getByLabel("Subject")).toHaveValue(fixture.subject);
+  // The shared Field component currently renders adjacent text labels without htmlFor bindings.
+  // Assert the visible class/subject selects by their stable ordering after term selection.
+  await expect(page.locator("select").nth(1)).toHaveValue(fixture.class1);
+  await expect(page.locator("select").nth(2)).toHaveValue(fixture.subject);
   await page.getByRole("button", { name: "Add Assessment" }).click();
   await page.getByPlaceholder("e.g. Test 1").fill("Browser Persistence Test");
   await page.getByLabel("Maximum Score").fill("20");
