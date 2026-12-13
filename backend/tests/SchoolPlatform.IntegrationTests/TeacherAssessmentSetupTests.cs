@@ -75,6 +75,69 @@ public sealed class TeacherAssessmentSetupTests
     }
 
     [Fact]
+    public async Task AdminSeesOnlyOfferedPairsWhileTeacherSeesAssignmentsAndJss2Control()
+    {
+        using var factory = new AuthenticationFactory();
+        using var client = await factory.InitializeAsync(seed: false);
+        Guid staffId, jss1GapId, jss1OfferedId, jss2Id, dataProcessingId, digitalTechnologyId, mathId, termId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var bootstrap = scope.ServiceProvider.GetRequiredService<ISchoolBootstrapService>();
+            await bootstrap.BootstrapAsync(new BootstrapSchoolRequest("Example School", "example-school", "Main", "admin@example.test", "Alex", "Admin", "Local-admin-password-123"));
+            var db = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            var tenantId = await db.Tenants.Select(x => x.Id).SingleAsync();
+            var campusId = await db.Campuses.Select(x => x.Id).SingleAsync();
+            var session = new AcademicSession(tenantId, "Example session", new DateOnly(2025, 1, 1), new DateOnly(2030, 12, 31), true);
+            var term = new AcademicTerm(tenantId, session.Id, "Term 1", new DateOnly(2025, 1, 1), new DateOnly(2030, 12, 31), 1);
+            var level = new AcademicLevel(tenantId, "Junior", "Secondary", 1);
+            var jss1Gap = new ClassGroup(tenantId, campusId, level.Id, "JSS 1 - assignment only");
+            var jss1Offered = new ClassGroup(tenantId, campusId, level.Id, "JSS 1 - offered");
+            var jss2 = new ClassGroup(tenantId, campusId, level.Id, "JSS 2");
+            jss1Gap.SetSubjectOfferingMode(true);
+            jss1Offered.SetSubjectOfferingMode(true);
+            jss2.SetSubjectOfferingMode(true);
+            var dataProcessing = new Subject(tenantId, "Data Processing", "DP", "Elective");
+            var digitalTechnology = new Subject(tenantId, "Digital Technology", "DT", "Elective");
+            var math = new Subject(tenantId, "Mathematics", "MATH", "Core");
+            var teacher = new StaffMember(tenantId, "T001", "Ada", null, "Teacher", "Female", null, "teacher@example.test", "08000000000", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
+            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, dataProcessing, digitalTechnology, math, teacher);
+            // Case A: assignment exists, but the selected class has no matching offering.
+            db.TeachingAssignments.Add(new TeachingAssignment(tenantId, teacher.Id, session.Id, jss1Gap.Id, dataProcessing.Id));
+            // Case B: the assignment and offering both exist. Digital Technology
+            // is an offered subject without a teacher assignment.
+            db.ClassSubjects.AddRange(new ClassSubject(tenantId, jss1Gap.Id, digitalTechnology.Id),
+                new ClassSubject(tenantId, jss1Offered.Id, dataProcessing.Id),
+                new ClassSubject(tenantId, jss2.Id, math.Id));
+            db.TeachingAssignments.AddRange(new TeachingAssignment(tenantId, teacher.Id, session.Id, jss1Offered.Id, dataProcessing.Id),
+                new TeachingAssignment(tenantId, teacher.Id, session.Id, jss2.Id, math.Id));
+            await db.SaveChangesAsync();
+            staffId = teacher.Id; jss1GapId = jss1Gap.Id; jss1OfferedId = jss1Offered.Id; jss2Id = jss2.Id;
+            dataProcessingId = dataProcessing.Id; digitalTechnologyId = digitalTechnology.Id; mathId = math.Id; termId = term.Id;
+        }
+
+        var admin = await LoginAsync(client, "admin@example.test", "Local-admin-password-123");
+        await ActivateTeacherAsync(client, admin, staffId, "teacher@example.test");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin);
+        using var adminSetup = JsonDocument.Parse(await client.GetStringAsync("/api/assessments/setup"));
+        var adminPairs = adminSetup.RootElement.GetProperty("assignments").EnumerateArray().ToArray();
+        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+        Assert.DoesNotContain(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
+        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
+        Assert.Contains(adminPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == mathId);
+        var adminCreate = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1GapId, subjectId = digitalTechnologyId, type = "Test", title = "Offered but unassigned", maximumScore = 20m, weightPercentage = 20m });
+        Assert.Equal(HttpStatusCode.OK, adminCreate.StatusCode);
+
+        var teacher = await LoginAsync(client, "teacher@example.test", "Local-teacher-password-123");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", teacher);
+        using var teacherSetup = JsonDocument.Parse(await client.GetStringAsync("/api/assessments/setup"));
+        var teacherPairs = teacherSetup.RootElement.GetProperty("assignments").EnumerateArray().ToArray();
+        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
+        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
+        Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == mathId);
+        Assert.DoesNotContain(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+    }
+
+    [Fact]
     public async Task TeacherPortalUsesOnlyCurrentSessionAssignmentsAndEnrollments()
     {
         using var factory = new AuthenticationFactory();
