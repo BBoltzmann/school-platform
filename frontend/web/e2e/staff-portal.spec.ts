@@ -25,6 +25,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   const page = await context.newPage();
   await signIn(page, fixture.eligible);
 
+  console.info("[staff-e2e] signed-in teacher subjects page");
   await page.goto(`/app/${fixture.tenant}/teacher/subjects`);
   await expect(page.getByRole("heading", { name: "My Subjects" }).first()).toBeVisible();
   const cards = page.locator("section[aria-label='Mathematics classes']");

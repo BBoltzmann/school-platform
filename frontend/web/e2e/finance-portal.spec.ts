@@ -317,9 +317,14 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.getByRole("button", { name: "Create discount" }).click();
   await expect(page.getByText("Discount definition created.")).toBeVisible();
   const definitionRow = page.locator("div.border-b.py-3").filter({ hasText: "Browser Discount" });
+  const editResponses: string[] = [];
+  page.on("response", response => { if (response.url().includes("/api/fees/discounts/")) editResponses.push(`${response.status()} ${response.url()}`); });
+  console.info("[finance-e2e] opening discount editor");
   await definitionRow.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Edit fixed amount").fill("20000");
+  console.info("[finance-e2e] submitting discount definition update");
   await definitionRow.getByRole("button", { name: "Save changes" }).click();
+  console.info(`[finance-e2e] update click returned; responses=${JSON.stringify(editResponses)}`);
   await expect(page.getByText("Discount definition updated. Previously applied amounts are unchanged.")).toBeVisible();
   await expect(definitionRow).toContainText("20,000");
 
