@@ -79,7 +79,7 @@ public sealed class TeacherAssessmentSetupTests
     {
         using var factory = new AuthenticationFactory();
         using var client = await factory.InitializeAsync(seed: false);
-        Guid staffId, jss1GapId, jss1OfferedId, jss2Id, dataProcessingId, digitalTechnologyId, mathId, termId;
+        Guid staffId, jss1GapId, jss1OfferedId, jss2Id, dataProcessingId, digitalTechnologyId, mathId, termId, studentId;
         using (var scope = factory.Services.CreateScope())
         {
             var bootstrap = scope.ServiceProvider.GetRequiredService<ISchoolBootstrapService>();
@@ -100,7 +100,8 @@ public sealed class TeacherAssessmentSetupTests
             var digitalTechnology = new Subject(tenantId, "Digital Technology", "DT", "Elective");
             var math = new Subject(tenantId, "Mathematics", "MATH", "Core");
             var teacherStaff = new StaffMember(tenantId, "T001", "Ada", null, "Teacher", "Female", null, "teacher@example.test", "08000000000", null, new DateOnly(2025, 1, 1), "Teacher", null, "Full-Time", true);
-            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, dataProcessing, digitalTechnology, math, teacherStaff);
+            var student = new Student(tenantId, "FICTIONAL001", "Fictional", null, "Learner", new DateOnly(2010, 1, 1), "Female", new DateOnly(2025, 1, 1), null, null);
+            db.AddRange(session, term, level, jss1Gap, jss1Offered, jss2, dataProcessing, digitalTechnology, math, teacherStaff, student);
             // Case A: assignment exists, but the selected class has no matching offering.
             db.TeachingAssignments.Add(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Gap.Id, dataProcessing.Id));
             // Case B: the assignment and offering both exist. Digital Technology
@@ -110,9 +111,10 @@ public sealed class TeacherAssessmentSetupTests
                 new ClassSubject(tenantId, jss2.Id, math.Id));
             db.TeachingAssignments.AddRange(new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss1Offered.Id, dataProcessing.Id),
                 new TeachingAssignment(tenantId, teacherStaff.Id, session.Id, jss2.Id, math.Id));
+            db.StudentEnrollments.Add(new StudentEnrollment(tenantId, student.Id, session.Id, level.Id, jss1Offered.Id, new DateOnly(2025, 1, 1), true));
             await db.SaveChangesAsync();
             staffId = teacherStaff.Id; jss1GapId = jss1Gap.Id; jss1OfferedId = jss1Offered.Id; jss2Id = jss2.Id;
-            dataProcessingId = dataProcessing.Id; digitalTechnologyId = digitalTechnology.Id; mathId = math.Id; termId = term.Id;
+            dataProcessingId = dataProcessing.Id; digitalTechnologyId = digitalTechnology.Id; mathId = math.Id; termId = term.Id; studentId = student.Id;
         }
 
         var admin = await LoginAsync(client, "admin@example.test", "Local-admin-password-123");
@@ -135,6 +137,15 @@ public sealed class TeacherAssessmentSetupTests
         Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == dataProcessingId);
         Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == mathId);
         Assert.DoesNotContain(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
+
+        var teacherAssessment = await client.PostAsJsonAsync("/api/assessments", new { academicTermId = termId, classGroupId = jss1OfferedId, subjectId = dataProcessingId, type = "Test", title = "Fictional JSS 1 Data Processing", maximumScore = 20m, weightPercentage = 20m });
+        Assert.Equal(HttpStatusCode.OK, teacherAssessment.StatusCode);
+        using var assessmentJson = JsonDocument.Parse(await teacherAssessment.Content.ReadAsStringAsync());
+        var assessmentId = assessmentJson.RootElement.GetProperty("id").GetGuid();
+        var scoreSave = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { scores = new[] { new { studentId, rawScore = 18m } } });
+        Assert.Equal(HttpStatusCode.OK, scoreSave.StatusCode);
+        using var reopenedScores = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
+        Assert.Equal(18m, reopenedScores.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal());
     }
 
     [Fact]

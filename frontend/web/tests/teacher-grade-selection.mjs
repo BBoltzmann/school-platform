@@ -8,10 +8,15 @@ const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind
 const compiled = { exports: {} };
 new Function("require", "module", "exports", js)(createRequire(import.meta.url), compiled, compiled.exports);
 const resolve = compiled.exports.resolveTeacherAssessmentSelection;
-const setup = { classes: [{ id: "jss1" }, { id: "jss2" }], subjects: [{ id: "math" }] };
-const allowed = [{ classGroupId: "jss1", subjectId: "math" }, { classGroupId: "jss2", subjectId: "math" }];
-test("Mathematics selects the exact JSS 1 or JSS 2 class-subject pair", () => {
+const setup = { classes: [{ id: "jss1" }, { id: "jss2" }], subjects: [{ id: "dp" }, { id: "dt" }, { id: "math" }] };
+const allowed = [{ classGroupId: "jss1", subjectId: "dp" }, { classGroupId: "jss1", subjectId: "dt" }, { classGroupId: "jss2", subjectId: "math" }];
+test("JSS 1 Data Processing and JSS 2 Mathematics select their exact returned pairs", () => {
   for (const pair of allowed) assert.deepEqual(resolve(pair, allowed, setup), { kind: "selected", pair });
+});
+test("the assessment subject dropdown filters by the exact active class-subject pair", () => {
+  const workspace = readFileSync(new URL("../src/components/assessments/assessment-workspace.tsx", import.meta.url), "utf8");
+  assert.match(workspace, /setup\.subjects\.filter\(\(subject\) =>[\s\S]*allowedPairs[\s\S]*pair\.classGroupId === classGroupId && pair\.subjectId === subject\.id/);
+  assert.match(workspace, /allowedPairs\.some\(\(pair\) => pair\.classGroupId === classGroupId && pair\.subjectId === subjectId\)/);
 });
 test("unassigned, incomplete and repeated query parameters never select a fallback roster", () => {
   assert.equal(resolve({ classGroupId: "jss3", subjectId: "math" }, allowed, setup).kind, "invalid");
