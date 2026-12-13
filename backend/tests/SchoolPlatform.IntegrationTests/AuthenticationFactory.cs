@@ -48,7 +48,7 @@ public sealed class TestEmailSender : IEmailSender
     public string LatestCode => OneTimeCodes.Last().Code;
 }
 
-public sealed class AuthenticationFactory(bool allowSignup = true, bool directResetEnabled = false) : WebApplicationFactory<Program>
+public sealed class AuthenticationFactory(bool allowSignup = true, bool directResetEnabled = false, bool oneTimeCodeConfigured = true) : WebApplicationFactory<Program>
 {
     private readonly SqliteConnection connection = new("Data Source=:memory:");
     private readonly string? postgresSocket = Environment.GetEnvironmentVariable("SCHOOL_AUTH_TEST_POSTGRES_SOCKET");
@@ -118,7 +118,7 @@ public sealed class AuthenticationFactory(bool allowSignup = true, bool directRe
             services.RemoveAll<IOneTimeCodeProtection>();
             services.AddSingleton<IOneTimeCodeProtection>(new OneTimeCodeProtection(name => name switch
             {
-                "ONE_TIME_CODE_HMAC_KEY" => OneTimeCodeHmacKey,
+                "ONE_TIME_CODE_HMAC_KEY" => oneTimeCodeConfigured ? OneTimeCodeHmacKey : null,
                 _ => null,
             }));
             services.RemoveAll<ITemporaryPasswordResetAccess>();
