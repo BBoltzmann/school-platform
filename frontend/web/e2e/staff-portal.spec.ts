@@ -25,7 +25,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await signIn(page, fixture.eligible);
 
   await page.goto(`/app/${fixture.tenant}/teacher/subjects`);
-  await expect(page.getByRole("heading", { name: "My Subjects" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My Subjects" }).first()).toBeVisible();
   const cards = page.locator("section[aria-label='Mathematics classes']");
   await expect(cards.getByRole("heading", { name: "JSS 1" })).toBeVisible();
   await expect(cards.getByRole("heading", { name: "JSS 2" })).toBeVisible();
