@@ -35,10 +35,10 @@ jobs:
       - name: Restore current API solution
         run: dotnet restore backend/SchoolPlatform.sln
       - name: Run fictional fixture against current API
-        run: >-
-          dotnet test backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj
-          --no-restore -m:1
-          --filter FullyQualifiedName~AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments
+        run: |
+          set -o pipefail
+          dotnet test backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj --no-restore -m:1 --filter FullyQualifiedName~AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments 2>&1 | tee /tmp/current-api-fixture.log
+          cat /tmp/current-api-fixture.log >> "$GITHUB_STEP_SUMMARY"
 
   old-api-fictional-case:
     name: Same fictional Digital Technology fixture on candidate old API
@@ -76,7 +76,7 @@ jobs:
       - name: Restore old API solution
         run: dotnet restore api-old/backend/SchoolPlatform.sln
       - name: Run same fixture against old API source
-        run: >-
-          dotnet test api-old/backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj
-          --no-restore -m:1
-          --filter FullyQualifiedName~AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments
+        run: |
+          set -o pipefail
+          dotnet test api-old/backend/tests/SchoolPlatform.IntegrationTests/SchoolPlatform.IntegrationTests.csproj --no-restore -m:1 --filter FullyQualifiedName~AdminSeesClassOfferingsAndTeacherSetupTracksCurrentAssignments 2>&1 | tee /tmp/old-api-fixture.log
+          cat /tmp/old-api-fixture.log >> "$GITHUB_STEP_SUMMARY"

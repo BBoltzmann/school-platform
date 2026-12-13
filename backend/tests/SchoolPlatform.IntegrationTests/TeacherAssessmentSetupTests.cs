@@ -135,7 +135,15 @@ public sealed class TeacherAssessmentSetupTests
         var oldApiExpected = Environment.GetEnvironmentVariable("ASSESSMENT_SETUP_EXPECT_OLD") == "1";
         var teacherGetsGapPair = teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/assessments?academicTermId={termId}&classGroupId={jss1GapId}&subjectId={digitalTechnologyId}")).StatusCode);
-        Console.WriteLine($"Fixture pairs: admin English/JSS1-offering={adminPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == englishId)}, admin Digital Technology/JSS1-assigned-only={adminPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}, teacher Digital Technology/JSS1-assigned-only={teacherGetsGapPair}, teacher JSS1-offered={teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}, teacher JSS2-control={teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}");
+        static string DescribePairs(JsonElement setup)
+        {
+            var classes = setup.GetProperty("classes").EnumerateArray().ToDictionary(x => x.GetProperty("id").GetGuid(), x => x.GetProperty("name").GetString());
+            var subjects = setup.GetProperty("subjects").EnumerateArray().ToDictionary(x => x.GetProperty("id").GetGuid(), x => x.GetProperty("name").GetString());
+            return string.Join("; ", setup.GetProperty("assignments").EnumerateArray().Select(x => $"{classes[x.GetProperty("classGroupId").GetGuid()]} / {subjects[x.GetProperty("subjectId").GetGuid()]}"));
+        }
+        Console.WriteLine($"ADMIN setup pairs: {DescribePairs(adminSetup.RootElement)}");
+        Console.WriteLine($"TEACHER setup pairs: {DescribePairs(teacherSetup.RootElement)}");
+        Console.WriteLine($"Fixture checks: admin unassigned English offered={adminPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1GapId && x.GetProperty("subjectId").GetGuid() == englishId)}; teacher assigned-only Digital Technology in JSS 1={teacherGetsGapPair}; teacher JSS 1 offered Digital Technology={teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}; teacher JSS 2 Digital Technology control={teacherPairs.Any(x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId)}");
         Assert.Equal(!oldApiExpected, teacherGetsGapPair);
         Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss1OfferedId && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
         Assert.Contains(teacherPairs, x => x.GetProperty("classGroupId").GetGuid() == jss2Id && x.GetProperty("subjectId").GetGuid() == digitalTechnologyId);
