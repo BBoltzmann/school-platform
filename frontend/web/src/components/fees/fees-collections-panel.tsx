@@ -17,9 +17,11 @@ const headingId = "collections-by-fee-type";
 
 type FeeCollectionsPanelProps = {
   collections: FeeItemCollection[];
+  breakdownAvailable: boolean;
   totalBilled: number;
   totalCollected: number;
   totalOutstanding: number;
+  unallocatedAmount: number;
 };
 
 /**
@@ -29,31 +31,35 @@ type FeeCollectionsPanelProps = {
  */
 export function FeeCollectionsPanel({
   collections,
+  breakdownAvailable,
   totalBilled,
   totalCollected,
   totalOutstanding,
+  unallocatedAmount,
 }: FeeCollectionsPanelProps) {
   const totalCollectedSum = collections.reduce(
     (sum, item) => sum + item.totalCollected,
     0
   );
-
-  const totalBilledSum = collections.reduce(
-    (sum, item) => sum + item.totalBilled,
-    0
-  );
+  const totalCashReceived = totalCollected;
 
   const totalOutstandingSum = collections.reduce(
     (sum, item) => sum + item.totalOutstanding,
     0
   );
+  const accountLevelReconciliation = totalOutstanding - totalOutstandingSum;
 
-  const donutSlices = collections
-    .filter(item => item.totalCollected > 0)
-    .map(item => ({
-      label: item.feeItemName,
-      value: item.totalCollected,
-    }));
+  const donutSlices = [
+    ...collections
+      .filter(item => item.totalCollected > 0)
+      .map(item => ({
+        label: item.feeItemName,
+        value: item.totalCollected,
+      })),
+    ...(unallocatedAmount > 0
+      ? [{ label: "Unallocated", value: unallocatedAmount }]
+      : []),
+  ];
 
   const chartGroups = collections.map(item => ({
     label: item.feeItemName,
@@ -76,13 +82,16 @@ export function FeeCollectionsPanel({
           </h2>
 
           <p className="mt-1 text-xs text-muted-foreground">
-            Where collections and outstanding balances sit across fee
-            types.
+            Fee-type collections are payments allocated to charges. Unallocated cash is shown separately and is not counted as settled fees. Fee-type outstanding is before student-level discounts, adjustments and credits; the overall outstanding total is the sum of positive student-account balances after those effects.
           </p>
         </div>
       </div>
 
-      {collections.length === 0 ? (
+      {!breakdownAvailable ? (
+        <div role="status" className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+          Fee-type breakdown unavailable. The overview totals remain available; refresh after the finance API is updated to see collections by fee type.
+        </div>
+      ) : collections.length === 0 && unallocatedAmount <= 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
           No fee charges yet. Collections by fee type appear once student
           charges exist.
@@ -104,19 +113,15 @@ export function FeeCollectionsPanel({
                 title="Collections by fee type"
                 description={`Donut chart of collected amounts for ${collections.length} fee type${collections.length === 1 ? "" : "s"}.`}
                 slices={donutSlices}
-                centerLabel="Collected"
-                centerValue={formatCurrencyShared(
-                  totalCollected > 0
-                    ? totalCollected
-                    : totalCollectedSum
-                )}
+                centerLabel="Cash received"
+                centerValue={formatCurrencyShared(totalCashReceived)}
               />
 
               <ul className="w-full space-y-1.5" aria-label="Fee type collection shares">
                 {collections.map((item, index) => {
                   const share =
-                    totalCollectedSum > 0
-                      ? (item.totalCollected / totalCollectedSum) * 100
+                    totalCashReceived > 0
+                      ? (item.totalCollected / totalCashReceived) * 100
                       : 0;
 
                   return (
@@ -146,6 +151,17 @@ export function FeeCollectionsPanel({
                     </li>
                   );
                 })}
+                {unallocatedAmount > 0 && (
+                  <li className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1 text-xs">
+                    <span className="font-medium">Unallocated cash</span>
+                    <span className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrencyShared(unallocatedAmount)}
+                      <span className="ml-1.5 text-muted-foreground">
+                        {formatPercentShared((unallocatedAmount / totalCashReceived) * 100)}
+                      </span>
+                    </span>
+                  </li>
+                )}
               </ul>
             </div>
 
@@ -159,14 +175,20 @@ export function FeeCollectionsPanel({
                 Outstanding by Fee Type
               </div>
 
-              <GroupedBarChart
-                title="Outstanding balance by fee type"
-                description="Grouped bars comparing billed, collected and outstanding amounts for each fee type."
-                groups={chartGroups}
-              />
+              {chartGroups.length > 0 ? (
+                <GroupedBarChart
+                  title="Outstanding balance by fee type"
+                  description="Grouped bars compare billed amounts, payments allocated to billed fees, and fee-level balances before student-level discounts and adjustments. Unallocated cash is reported separately above; account-level balance effects are reconciled in the table."
+                  groups={chartGroups}
+                />
+              ) : (
+                <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+                  No fees are billed in this term; the cash received is unallocated.
+                </p>
+              )}
 
               <GroupedBarLegend
-                description="Legend: Billed, Collected, Outstanding"
+                description="Legend: Billed, Allocated collected, Outstanding"
               />
             </div>
           </div>
@@ -175,8 +197,7 @@ export function FeeCollectionsPanel({
           <div className="mt-5 overflow-x-auto rounded-lg border">
             <table className="w-full min-w-[640px] text-sm">
               <caption className="sr-only">
-                Collections and outstanding balances by fee type, in
-                naira.
+                Fee-type collections and pre-adjustment outstanding by fee type, in naira. The overall student-account outstanding total is shown after discounts, adjustments and account credits.
               </caption>
 
               <thead className="border-b bg-muted/40 text-left">
@@ -188,10 +209,10 @@ export function FeeCollectionsPanel({
                     Billed
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
-                    Collected
+                    Allocated collected
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
-                    Outstanding
+                    Pre-adjustment outstanding
                   </th>
                   <th scope="col" className="px-4 py-3 text-right font-medium">
                     Collection rate
@@ -226,37 +247,32 @@ export function FeeCollectionsPanel({
                   </tr>
                 ))}
 
+                {Math.abs(accountLevelReconciliation) > 0.0001 && (
+                  <tr className="bg-muted/20">
+                    <td className="px-4 py-3 text-muted-foreground" colSpan={3}>
+                      Reconciliation: net change from fee-level balances to positive student-account receivables (account credits cannot offset another student’s debt)
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {formatCurrencyShared(accountLevelReconciliation)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-muted-foreground">—</td>
+                  </tr>
+                )}
                 <tr className="border-t-2 bg-muted/30 font-semibold">
                   <td className="px-4 py-3">Total</td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatCurrencyShared(
-                      totalBilled > 0 ? totalBilled : totalBilledSum
-                    )}
+                    {formatCurrencyShared(totalBilled)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatCurrencyShared(
-                      totalCollected > 0
-                        ? totalCollected
-                        : totalCollectedSum
-                    )}
+                    {formatCurrencyShared(totalCollectedSum)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {formatCurrencyShared(
-                      totalOutstanding > 0
-                        ? totalOutstanding
-                        : totalOutstandingSum
-                    )}
+                    {formatCurrencyShared(totalOutstanding)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {formatPercentShared(
-                      (totalBilled > 0 ? totalBilled : totalBilledSum) > 0
-                        ? ((totalCollected > 0
-                            ? totalCollected
-                            : totalCollectedSum) /
-                            (totalBilled > 0
-                              ? totalBilled
-                              : totalBilledSum)) *
-                            100
+                      totalBilled > 0
+                        ? (totalCollectedSum / totalBilled) * 100
                         : 0
                     )}
                   </td>

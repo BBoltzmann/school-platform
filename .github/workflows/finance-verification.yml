@@ -134,12 +134,40 @@ jobs:
               raise SystemExit(0)
           text = log.read_text(errors='replace')
           lines = text.splitlines()
-          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/', '[finance-e2e]'))]
           excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
           escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
           print('::error title=Playwright browser diagnostics::' + escaped)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write('### Playwright browser diagnostics' + chr(10) + chr(10) + '```text' + chr(10) + excerpt + chr(10) + '```' + chr(10))
+          PY
+      - name: Publish independent Finance reconciliation table
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path('frontend/web/e2e/finance-reconciliation.json')
+          if not p.exists():
+              print('::warning::No Finance reconciliation file was produced; inspect the browser test result.')
+              raise SystemExit(0)
+          rows = json.loads(p.read_text())
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### Fictional Finance independent reconciliation' + chr(10) + chr(10))
+              summary.write('| Session / term | Metric | Expected (hand-calculated fixture) | Actual API |' + chr(10))
+              summary.write('|---|---|---:|---:|' + chr(10))
+              for row in rows:
+                  e, a = row['expected'], row['actual']
+                  for metric, expected_key, actual_key in [
+                      ('Gross billed', 'billed', 'billed'), ('Cash received (reversals excluded)', 'cash', 'cash'),
+                      ('Allocated payments', 'allocated', 'allocated'), ('Unallocated cash', 'unallocated', 'unallocated'),
+                      ('Outstanding balance', 'outstanding', 'outstanding'), ('Collection rate (%)', 'collectionRate', 'collectionRate'),
+                      ('Students owing', 'studentsOwing', 'studentsOwing'), ('Fully paid students', 'fullyPaidStudents', 'fullyPaidStudents'),
+                      ('Student accounts', 'studentAccountCount', 'studentAccountCount')]:
+                      summary.write(f"| {row['period']} | {metric} | {e[expected_key]} | {a[actual_key]} |" + chr(10))
+                  for item in a.get('feeItems') or []:
+                      summary.write(f"| {row['period']} | {item['feeItemName']} billed / allocated / outstanding | independently verified by Playwright | {item['totalBilled']} / {item['totalCollected']} / {item['totalOutstanding']} |" + chr(10))
+          print('Published reconciliation for', len(rows), 'fictional periods.')
           PY
       - name: Upload browser report and service logs
         if: always()
@@ -148,6 +176,8 @@ jobs:
           name: finance-playwright-report
           path: |
             frontend/web/playwright-report
+            frontend/web/test-results
+            frontend/web/e2e/finance-reconciliation.json
             /tmp/finance-api.log
             /tmp/finance-web.log
             /tmp/finance-migration.log

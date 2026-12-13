@@ -28,92 +28,85 @@ export function FeesOverviewWorkspace({
 }: {
   setup: FeesSetup;
 }) {
-  const [
-    academicTermId,
-    setAcademicTermId,
-  ] = useState(
-    setup.terms[0]?.id ?? ""
+  const sessions = setup.academicSessions ?? (setup.currentSession ? [{
+    id: setup.currentSession.id,
+    name: setup.currentSession.name,
+    isCurrent: true,
+    currentTermId: setup.currentSession.currentTermId ?? null,
+    terms: setup.terms,
+  }] : []);
+  const currentSessionId = setup.currentSession?.id ?? "";
+  const [academicSessionId, setAcademicSessionId] = useState(currentSessionId);
+  const initialSession = sessions.find(session => session.id === currentSessionId);
+  const [academicTermId, setAcademicTermId] = useState(
+    initialSession?.currentTermId ?? setup.terms[0]?.id ?? ""
   );
+  const [overview, setOverview] = useState<FeesOverview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const [
-    overview,
-    setOverview,
-  ] = useState<
-    FeesOverview | null
-  >(null);
-
-  const [
-    loading,
-    setLoading,
-  ] = useState(false);
-
-  const [
-    error,
-    setError,
-  ] = useState<
-    string | null
-  >(null);
+  const selectedSession = sessions.find(session => session.id === academicSessionId);
+  const sessionTerms = selectedSession?.terms ?? [];
 
   useEffect(() => {
-    if (!academicTermId) {
+    if (!academicTermId || !academicSessionId) {
       setOverview(null);
       return;
     }
 
     let cancelled = false;
-
     async function load() {
       setLoading(true);
       setError(null);
-
       try {
-        const response =
-          await fetch(
-            `/api/fees/overview?academicTermId=${encodeURIComponent(
-              academicTermId
-            )}`
-          );
+        const query = new URLSearchParams({
+          academicSessionId,
+          academicTermId,
+        });
+        const response = await fetch(`/api/fees/overview?${query.toString()}`);
+        const result = await response.json();
+        const isHistorical = academicSessionId !== currentSessionId;
 
-        const result =
-          await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            result.error ??
-              "Unable to load fees overview."
-          );
+        if (!response.ok || (isHistorical && result.academicSessionId !== academicSessionId)) {
+          if (isHistorical) {
+            throw new Error("Historical sessions are unavailable from this finance API. The current session view has been restored.");
+          }
+          throw new Error(result.error ?? "Unable to load fees overview.");
         }
 
-        if (!cancelled) {
-          setOverview(result);
-        }
+        if (!cancelled) setOverview(result);
       } catch (exception) {
         if (!cancelled) {
-          setError(
-            exception instanceof Error
-              ? exception.message
-              : "Unable to load fees overview."
-          );
+          setOverview(null);
+          setError(exception instanceof Error ? exception.message : "Unable to load fees overview.");
+          if (academicSessionId !== currentSessionId) {
+            setAcademicSessionId(currentSessionId);
+            setAcademicTermId(initialSession?.currentTermId ?? setup.terms[0]?.id ?? "");
+          }
         }
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
-
     void load();
+    return () => { cancelled = true; };
+  }, [academicSessionId, academicTermId, currentSessionId, initialSession?.currentTermId, setup.terms]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [academicTermId]);
+  const termName = sessionTerms.find(term => term.id === academicTermId)?.name ?? "";
+  const historicalOptionsAvailable = Array.isArray(setup.academicSessions);
 
-  const termName =
-    setup.terms.find(
-      x =>
-        x.id === academicTermId
-    )?.name ?? "";
+  function changeSession(nextSessionId: string) {
+    // Clear the old session's term before rendering/fetching the new context.
+    setOverview(null);
+    setAcademicTermId("");
+    setError(null);
+    setAcademicSessionId(nextSessionId);
+    const nextSession = sessions.find(session => session.id === nextSessionId);
+    const nextTermId = nextSession?.isCurrent
+      ? nextSession.currentTermId ?? nextSession.terms[0]?.id ?? ""
+      : nextSession?.terms[0]?.id ?? "";
+    if (nextTermId) setAcademicTermId(nextTermId);
+  }
 
   return (
     <div className="space-y-6">
@@ -130,36 +123,48 @@ export function FeesOverviewWorkspace({
           </p>
         </div>
 
-        <div className="w-full sm:w-64">
-          <label className="mb-2 block text-xs font-medium text-muted-foreground">
-            Academic Term
-          </label>
-
-          <select
-            value={academicTermId}
-            onChange={event =>
-              setAcademicTermId(
-                event.target.value
-              )
-            }
-            className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-          >
-            {setup.terms.map(
-              term => (
-                <option
-                  key={term.id}
-                  value={term.id}
-                >
-                  {term.name}
-                </option>
-              )
-            )}
-          </select>
+        <div className="grid w-full gap-3 sm:max-w-xl sm:grid-cols-2">
+          <div>
+            <label htmlFor="fees-academic-session" className="mb-2 block text-xs font-medium text-muted-foreground">
+              Academic Session
+            </label>
+            <select
+              id="fees-academic-session"
+              value={academicSessionId}
+              disabled={!historicalOptionsAvailable || sessions.length <= 1}
+              onChange={event => changeSession(event.target.value)}
+              className="h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70"
+            >
+              {sessions.map(session => (
+                <option key={session.id} value={session.id}>{session.name}{session.isCurrent ? " (Current)" : ""}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="fees-academic-term" className="mb-2 block text-xs font-medium text-muted-foreground">
+              Academic Term
+            </label>
+            <select
+              id="fees-academic-term"
+              value={academicTermId}
+              disabled={!sessionTerms.length}
+              onChange={event => setAcademicTermId(event.target.value)}
+              className="h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70"
+            >
+              {sessionTerms.map(term => <option key={term.id} value={term.id}>{term.name}</option>)}
+            </select>
+          </div>
         </div>
       </section>
 
+      {!historicalOptionsAvailable && (
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Historical sessions are unavailable from this finance API. The current-session view remains available.
+        </div>
+      )}
+
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           {error}
         </div>
       )}
@@ -286,9 +291,11 @@ export function FeesOverviewWorkspace({
 
           <FeeCollectionsPanel
             collections={overview.collectionsByFeeItem ?? []}
+            breakdownAvailable={Array.isArray(overview.collectionsByFeeItem)}
             totalBilled={overview.totalBilled}
             totalCollected={overview.totalCollected}
             totalOutstanding={overview.totalOutstanding}
+            unallocatedAmount={overview.creditBalance}
           />
 
           <div className="grid gap-6 xl:grid-cols-2">

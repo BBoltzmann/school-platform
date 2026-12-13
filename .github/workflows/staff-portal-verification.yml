@@ -1,6 +1,11 @@
 name: Staff portal verification
 
 on:
+  pull_request:
+    branches: [master]
+    paths:
+      - .github/workflows/staff-portal-verification.yml
+      - frontend/web/e2e/**
   push:
     branches:
       - arena/3f0adfdc-school-platform
@@ -241,7 +246,7 @@ jobs:
         working-directory: frontend/web
         run: |
           set +e
-          npm run test:e2e 2>&1 | tee /tmp/e2e-playwright.log
+          npx playwright test staff-portal.spec.ts 2>&1 | tee /tmp/e2e-playwright.log
           result=${PIPESTATUS[0]}
           tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"
@@ -258,7 +263,7 @@ jobs:
               raise SystemExit(0)
           text = log.read_text(errors='replace')
           lines = text.splitlines()
-          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/', '[staff-e2e]'))]
           excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
           escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
           print('::error title=Playwright browser diagnostics::' + escaped)
@@ -272,6 +277,7 @@ jobs:
           name: staff-portal-playwright-report
           path: |
             frontend/web/playwright-report
+            frontend/web/test-results
             /tmp/e2e-api.log
             /tmp/e2e-web.log
             /tmp/e2e-migration.log

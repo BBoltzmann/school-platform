@@ -27,6 +27,7 @@ public static class FeesEndpoints
         group.MapGet(
             "/overview",
             async (
+                Guid? academicSessionId,
                 Guid academicTermId,
                 IFeesService service,
                 ICurrentUserContext currentUser,
@@ -40,9 +41,9 @@ public static class FeesEndpoints
 
                 return await ExecuteAsync(
                     () =>
-                        service.GetOverviewAsync(
-                            academicTermId,
-                            cancellationToken));
+                        academicSessionId is Guid selectedSessionId
+                            ? service.GetOverviewAsync(selectedSessionId, academicTermId, cancellationToken)
+                            : service.GetOverviewAsync(academicTermId, cancellationToken));
             });
 
         group.MapGet(

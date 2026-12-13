@@ -1,6 +1,34 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+type ExpectedOverview = {
+  session: string;
+  term: string;
+  billed: number;
+  cash: number;
+  allocated: number;
+  unallocated: number;
+  outstanding: number;
+  collectionRate: number;
+  studentsOwing: number;
+  fullyPaidStudents: number;
+  studentAccountCount: number;
+  accounting?: {
+    grossCharges: number;
+    discounts: number;
+    debitAdjustments: number;
+    creditAdjustments: number;
+    netCharges: number;
+    allocatedPayments: number;
+    unallocatedPayments: number;
+    preAdjustmentOutstanding: number;
+    studentCreditSurplus: number;
+    portfolioNetPosition: number;
+  };
+  tuition?: { billed: number; allocated: number; outstanding: number };
+  sports?: { billed: number; allocated: number; outstanding: number };
+};
 
 type Fixture = {
   tenant: string;
@@ -10,6 +38,20 @@ type Fixture = {
   teacherPassword: string;
   sessionId: string;
   termId: string;
+  termName: string;
+  termTwoId: string;
+  termTwoName: string;
+  pastSessionId: string;
+  pastSessionName: string;
+  pastTermId: string;
+  pastTermName: string;
+  foreignSessionId: string;
+  foreignTermId: string;
+  expected: {
+    current: ExpectedOverview;
+    previous: ExpectedOverview;
+    termTwo: ExpectedOverview;
+  };
   students: {
     ada: { id: string; name: string; admissionNumber: string };
     ayo: { id: string; name: string; admissionNumber: string };
@@ -19,6 +61,47 @@ type Fixture = {
 const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e", "finance-fixture.json"), "utf8")) as Fixture;
 const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 const slug = fixture.tenant;
+
+async function fetchOverview(page: import("@playwright/test").Page, sessionId: string, termId: string) {
+  return page.evaluate(async ({ sessionId, termId }) => {
+    const response = await fetch(`/api/fees/overview?academicSessionId=${sessionId}&academicTermId=${termId}`);
+    return { status: response.status, body: await response.json() };
+  }, { sessionId, termId });
+}
+
+function checkIndependentTotals(actual: Record<string, unknown>, expected: ExpectedOverview) {
+  const checks: Array<[string, keyof ExpectedOverview, string]> = [
+    ["billed", "billed", "totalBilled"],
+    ["cash", "cash", "totalCollected"],
+    ["allocated", "allocated", "collectionsByFeeItem"],
+    ["unallocated", "unallocated", "creditBalance"],
+    ["outstanding", "outstanding", "totalOutstanding"],
+    ["collectionRate", "collectionRate", "collectionRate"],
+    ["studentsOwing", "studentsOwing", "studentsOwing"],
+    ["fullyPaidStudents", "fullyPaidStudents", "fullyPaidStudents"],
+    ["studentAccountCount", "studentAccountCount", "studentAccountCount"],
+  ];
+  for (const [label, expectedKey, actualKey] of checks) {
+    const actualValue = actual[actualKey];
+    if (label === "allocated") {
+      const collections = actual.collectionsByFeeItem as Array<{ totalCollected: number }> | undefined;
+      const calculated = collections?.reduce((sum, item) => sum + Number(item.totalCollected), 0) ?? 0;
+      expect(calculated, `${label} for ${expected.session}/${expected.term}`).toBeCloseTo(expected[expectedKey] as number, 2);
+    } else {
+      expect(Number(actualValue), `${label} for ${expected.session}/${expected.term}`).toBeCloseTo(expected[expectedKey] as number, 2);
+    }
+  }
+  const collections = actual.collectionsByFeeItem as Array<{ feeItemName: string; totalBilled: number; totalCollected: number; totalOutstanding: number }> | undefined;
+  for (const name of ["tuition", "sports"] as const) {
+    const expectedItem = expected[name];
+    if (!expectedItem) continue;
+    const actualItem = collections?.find(item => item.feeItemName.toLowerCase() === name);
+    expect(actualItem, `${name} breakdown`).toBeDefined();
+    expect(actualItem!.totalBilled).toBeCloseTo(expectedItem.billed, 2);
+    expect(actualItem!.totalCollected).toBeCloseTo(expectedItem.allocated, 2);
+    expect(actualItem!.totalOutstanding).toBeCloseTo(expectedItem.outstanding, 2);
+  }
+}
 
 async function signIn(page: import("@playwright/test").Page, email: string, password: string, portal: "admin" | "staff") {
   const consoleErrors: string[] = [];
@@ -46,7 +129,7 @@ async function signIn(page: import("@playwright/test").Page, email: string, pass
   }
 }
 
-test("finance sidebar entry and direct URL land on Fees Management", async ({ browser }) => {
+test("Finance opens its dashboard while Fees Management remains the billing workspace", async ({ browser }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -54,11 +137,155 @@ test("finance sidebar entry and direct URL land on Fees Management", async ({ br
   await page.goto(`/app/${slug}/dashboard`);
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("link", { name: "Finance", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/app/${slug}/fees-management`));
+  await expect(page).toHaveURL(new RegExp(`/app/${slug}/finance`));
+  await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
+  await expect(page.getByText(/Fee-type collections are payments allocated to charges/)).toBeVisible();
+  await expect(page.getByRole("figure", { name: /Collections by fee type breakdown/ })).toBeVisible();
+  await expect(page.getByRole("figure", { name: /Outstanding balance by fee type/ }).first()).toBeVisible();
+  await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
+  await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
+  await expect(page.getByText(/60,000\.15/).first()).toBeVisible();
+  await expect(page.getByText("Unallocated cash").first()).toBeVisible();
+  await expect(page.getByText(/40,000\.00/).first()).toBeVisible();
+  const tuitionRow = page.getByRole("row").filter({ hasText: "Tuition" });
+  await expect(tuitionRow).toContainText("220,000.25");
+  await expect(tuitionRow).toContainText("190,000.10");
+  await expect(tuitionRow).toContainText("30,000.15");
+  await expect(page.getByText(/Reconciliation: net change from fee-level balances to positive student-account receivables/)).toBeVisible();
+  await expect(page.getByText(/10,000\.00/).first()).toBeVisible();
+  const currentCollectionsTable = page.getByRole("table").filter({ hasText: "Fee type" });
+  await expect(currentCollectionsTable.getByRole("columnheader", { name: "Pre-adjustment outstanding" })).toBeVisible();
+  const currentCollectionsTotal = currentCollectionsTable.getByRole("row").last();
+  await expect(currentCollectionsTotal).toContainText(/190,000\.10/); // allocated, not cash including the ₦40k overpayment
+  await expect(currentCollectionsTotal).toContainText(/60,000\.15/); // post-adjustment positive student receivables
+  await expect(currentCollectionsTotal).toContainText(/73\.1%/); // allocated / gross billed, not cash / gross billed
+
+  const sessionFilter = page.getByLabel("Academic Session");
+  const termFilter = page.getByLabel("Academic Term");
+  await expect(sessionFilter).toHaveValue(fixture.sessionId);
+  await expect(termFilter).toHaveValue(fixture.termId);
+  const currentActual = await fetchOverview(page, fixture.sessionId, fixture.termId);
+  expect(currentActual.status).toBe(200);
+  expect(currentActual.body.academicSessionId).toBe(fixture.sessionId);
+    expect(currentActual.body.academicTermId).toBe(fixture.termId);
+  checkIndependentTotals(currentActual.body as Record<string, unknown>, fixture.expected.current);
+  // Old frontend callers send only academicTermId; the new BFF/API retains that current-session path.
+  const legacyTermOnly = await page.evaluate(async termId => {
+    const response = await fetch(`/api/fees/overview?academicTermId=${termId}`);
+    return { status: response.status, body: await response.json() };
+  }, fixture.termId);
+  expect(legacyTermOnly.status).toBe(200);
+  expect(legacyTermOnly.body.academicSessionId).toBe(fixture.sessionId);
+  checkIndependentTotals(legacyTermOnly.body as Record<string, unknown>, fixture.expected.current);
+  const accounting = fixture.expected.current.accounting!;
+  expect(accounting.grossCharges - accounting.discounts + accounting.debitAdjustments - accounting.creditAdjustments).toBe(accounting.netCharges);
+  expect(accounting.grossCharges - accounting.allocatedPayments).toBe(accounting.preAdjustmentOutstanding);
+  expect(accounting.netCharges - accounting.allocatedPayments - accounting.unallocatedPayments).toBeCloseTo(accounting.portfolioNetPosition, 2);
+  expect(fixture.expected.current.outstanding - accounting.studentCreditSurplus).toBeCloseTo(accounting.portfolioNetPosition, 2);
+  const topOutstanding = currentActual.body.topOutstanding as Array<{ admissionNumber: string; totalCharges: number; totalPaid: number; outstandingBalance: number }>;
+  expect(topOutstanding).toEqual([expect.objectContaining({ admissionNumber: fixture.students.ada.admissionNumber, totalCharges: 160000.25, totalPaid: 90000.10, outstandingBalance: 60000.15 })]);
+
+  // The API requires the session and term to belong together and to this tenant.
+  const wrongSessionStatus = await page.evaluate(async ({ sessionId, termId }) => {
+    const response = await fetch(`/api/fees/overview?academicSessionId=${sessionId}&academicTermId=${termId}`);
+    return response.status;
+  }, { sessionId: fixture.sessionId, termId: fixture.pastTermId });
+  expect(wrongSessionStatus).toBe(400);
+  const foreignTermStatus = await page.evaluate(async ({ sessionId, termId }) => {
+    const response = await fetch(`/api/fees/overview?academicSessionId=${sessionId}&academicTermId=${termId}`);
+    return response.status;
+  }, { sessionId: fixture.sessionId, termId: fixture.foreignTermId });
+  expect(foreignTermStatus).toBe(400);
+
+  // Selecting the previous session discards Term 1's selection and uses only its own terms and ledger.
+  await sessionFilter.selectOption(fixture.pastSessionId);
+  await expect(termFilter).toHaveValue(fixture.pastTermId);
+  const configuredContext = await page.evaluate(async () => {
+    const response = await fetch("/api/academics/setup");
+    return response.json();
+  });
+  expect(configuredContext.currentSession.id).toBe(fixture.sessionId);
+  const previousActual = await fetchOverview(page, fixture.pastSessionId, fixture.pastTermId);
+  expect(previousActual.status).toBe(200);
+  expect(previousActual.body.academicSessionId).toBe(fixture.pastSessionId);
+  expect(previousActual.body.academicTermId).toBe(fixture.pastTermId);
+  checkIndependentTotals(previousActual.body as Record<string, unknown>, fixture.expected.previous);
+  await expect(page.getByText(/110,000\.00/).first()).toBeVisible();
+  await expect(page.getByText(/60,000\.00/).first()).toBeVisible();
+  await expect(page.getByText(/50,000\.00/).first()).toBeVisible();
+  await expect(page.getByText(/0\.00/).first()).toBeVisible();
+  const pastTuitionRow = page.getByRole("row").filter({ hasText: "Tuition" });
+  await expect(pastTuitionRow).toContainText("70,000.00");
+  await expect(pastTuitionRow).toContainText("20,000.00");
+  await expect(pastTuitionRow).toContainText("50,000.00");
+  const pastSportsRow = page.getByRole("row").filter({ hasText: "Sports" });
+  await expect(pastSportsRow).toContainText("40,000.00");
+  await expect(pastSportsRow).toContainText("40,000.00");
+  await expect(pastSportsRow).toContainText("0.00");
+
+  await sessionFilter.selectOption(fixture.sessionId);
+  await expect(termFilter).toHaveValue(fixture.termId);
+  await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
+  const returnedCurrent = page.getByRole("table").filter({ hasText: "Fee type" });
+  await expect(returnedCurrent.getByRole("row").last()).toContainText(/60,000\.15/);
+
+  // Term 2 carries its own fictional payment. Term 1's cash and credit figures must not include it.
+  await termFilter.selectOption({ label: fixture.termTwoName });
+  const termTwoActual = await fetchOverview(page, fixture.sessionId, fixture.termTwoId);
+  expect(termTwoActual.status).toBe(200);
+  expect(termTwoActual.body.academicSessionId).toBe(fixture.sessionId);
+  expect(termTwoActual.body.academicTermId).toBe(fixture.termTwoId);
+  checkIndependentTotals(termTwoActual.body as Record<string, unknown>, fixture.expected.termTwo);
+  const snapshots = [
+    { label: "Current session / Term 1", expected: fixture.expected.current, actual: currentActual.body },
+    { label: "Previous session / Past Term", expected: fixture.expected.previous, actual: previousActual.body },
+    { label: "Current session / Term 2", expected: fixture.expected.termTwo, actual: termTwoActual.body },
+  ].map(row => {
+    const actual = row.actual as Record<string, unknown>;
+    const breakdown = actual.collectionsByFeeItem as Array<{ feeItemName: string; totalBilled: number; totalCollected: number; totalOutstanding: number }> | undefined;
+    return {
+      period: row.label,
+      sessionId: row.expected.session,
+      termId: row.expected.term,
+      expected: row.expected,
+      actual: {
+        billed: actual.totalBilled,
+        cash: actual.totalCollected,
+        allocated: breakdown?.reduce((sum, item) => sum + item.totalCollected, 0) ?? 0,
+        unallocated: actual.creditBalance,
+        outstanding: actual.totalOutstanding,
+        collectionRate: actual.collectionRate,
+        studentsOwing: actual.studentsOwing,
+        fullyPaidStudents: actual.fullyPaidStudents,
+        studentAccountCount: actual.studentAccountCount,
+        feeItems: breakdown,
+      },
+    };
+  });
+  writeFileSync(join(process.cwd(), "e2e", "finance-reconciliation.json"), JSON.stringify(snapshots, null, 2));
+  await expect(page.getByText(/12\.34/).first()).toBeVisible();
+  await expect(page.getByText(/40,000\.00/)).toHaveCount(0);
+  await expect(page.getByText(/260,000\.25/)).toHaveCount(0);
+  await expect(page.getByText(/60,000\.15/)).toHaveCount(0);
+  await termFilter.selectOption({ label: fixture.termName });
+  await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
+
+  await page.route("**/api/fees/overview*", async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    delete payload.collectionsByFeeItem;
+    await route.fulfill({ response, json: payload });
+  });
+  await page.goto(`/app/${slug}/finance`);
+  await expect(page.getByText("Fee-type breakdown unavailable.")).toBeVisible();
+  await expect(page.getByText("Total Billed")).toBeVisible();
+  await expect(page.getByText("Collected", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Outstanding", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Student Credit")).toBeVisible();
+  await page.unrouteAll();
 
   await page.goto(`/app/${slug}/finance`);
-  await expect(page).toHaveURL(new RegExp(`/app/${slug}/fees-management`));
-  await expect(page.getByRole("heading", { name: "Fees Management" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Finance Dashboard" })).toBeVisible();
   await context.close();
 });
 
@@ -89,6 +316,26 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.getByPlaceholder("Fixed amount", { exact: true }).fill("15000");
   await page.getByRole("button", { name: "Create discount" }).click();
   await expect(page.getByText("Discount definition created.")).toBeVisible();
+  const definitionRow = page.locator("div.border-b.py-3").filter({ hasText: "Browser Discount" });
+  const editResponses: string[] = [];
+  page.on("response", response => { if (response.url().includes("/api/fees/discounts/")) editResponses.push(`${response.status()} ${response.url()}`); });
+  console.info("[finance-e2e] opening discount editor");
+  await definitionRow.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Edit fixed amount").fill("20000");
+  console.info("[finance-e2e] submitting discount definition update");
+  const saveButton = definitionRow.getByRole("button", { name: "Save changes" });
+  const saveDiagnostic = await saveButton.evaluate((element: HTMLButtonElement) => {
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return { disabled: element.disabled, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, hit: hit?.outerHTML.slice(0, 300), html: element.outerHTML };
+  });
+  console.info(`[finance-e2e] Save button DOM ${JSON.stringify(saveDiagnostic)}`);
+  await saveButton.click({ timeout: 10_000 });
+  await expect(page.getByRole("alert")).toContainText("Confirm updating Browser Discount to 20,000");
+  await definitionRow.getByRole("button", { name: "Confirm discount update" }).click();
+  console.info(`[finance-e2e] update click returned; responses=${JSON.stringify(editResponses)}`);
+  await expect(page.getByText("Discount definition updated. Previously applied amounts are unchanged.")).toBeVisible();
+  await expect(definitionRow).toContainText("20,000");
 
   const discountSelect = page.locator("select").filter({ has: page.locator("option", { hasText: "Choose discount" }) });
   await expect(discountSelect.locator("option", { hasText: "Browser Discount" })).toBeAttached();
@@ -105,7 +352,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(page.getByText(/Configured fixed amount/)).toBeVisible();
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByText(/1 students/)).toBeVisible();
-  await expect(page.getByText(/15,000 each/)).toBeVisible();
+  await expect(page.getByText(/20,000 each/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm and apply" }).click();
   await expect(page.getByText("Discount applied to 1 student")).toBeVisible();
 

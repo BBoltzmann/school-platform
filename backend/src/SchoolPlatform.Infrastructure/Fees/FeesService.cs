@@ -35,7 +35,9 @@ public sealed class FeesService : IFeesService
                 .Select(x => new
                 {
                     x.Id,
-                    x.Name
+                    x.Name,
+                    x.StartDate,
+                    x.EndDate
                 })
                 .SingleOrDefaultAsync(
                     cancellationToken);
@@ -44,6 +46,7 @@ public sealed class FeesService : IFeesService
         {
             return new FeesSetupResult(
                 null,
+                [],
                 [],
                 [],
                 [],
@@ -66,6 +69,36 @@ public sealed class FeesService : IFeesService
                         x.Name))
                 .ToListAsync(
                     cancellationToken);
+
+        var activeSessions = await _database.AcademicSessions
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.IsActive)
+            .OrderByDescending(x => x.StartDate)
+            .Select(x => new { x.Id, x.Name, x.IsCurrent })
+            .ToListAsync(cancellationToken);
+        var activeSessionIds = activeSessions.Select(x => x.Id).ToArray();
+        var allSessionTerms = await _database.AcademicTerms
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && activeSessionIds.Contains(x.AcademicSessionId) && x.IsActive)
+            .OrderBy(x => x.SortOrder)
+            .Select(x => new { x.Id, x.Name, x.AcademicSessionId, x.StartDate, x.EndDate })
+            .ToListAsync(cancellationToken);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var academicSessions = activeSessions.Select(academicSession =>
+        {
+            var sessionTerms = allSessionTerms
+                .Where(term => term.AcademicSessionId == academicSession.Id)
+                .ToList();
+            var currentTerms = sessionTerms.Where(term => term.StartDate <= today && term.EndDate >= today).Take(2).ToArray();
+            var currentTermIdForSession = currentTerms.Length == 1 ? currentTerms[0].Id : (Guid?)null;
+            return new FeesAcademicSessionResult(
+                academicSession.Id,
+                academicSession.Name,
+                academicSession.IsCurrent,
+                academicSession.IsCurrent ? currentTermIdForSession : null,
+                sessionTerms.Select(term => new FeesOptionResult(term.Id, term.Name)).ToArray());
+        }).ToArray();
+        var currentTermId = academicSessions.SingleOrDefault(x => x.IsCurrent)?.CurrentTermId;
 
         var levels =
             await _database.AcademicLevels
@@ -177,13 +210,14 @@ public sealed class FeesService : IFeesService
         }
 
         return new FeesSetupResult(
-            session,
+            new { session.Id, session.Name, currentTermId },
             terms,
             levels,
             classes,
             students,
             feeItems,
-            structures);
+            structures,
+            academicSessions);
     }
 
     public async Task<FeeItemResult> CreateFeeItemAsync(
@@ -1568,19 +1602,24 @@ public sealed class FeesService : IFeesService
         Guid academicTermId,
         CancellationToken cancellationToken = default)
     {
-        var tenantId =
-            _tenantContext.TenantId;
+        var tenantId = _tenantContext.TenantId;
+        var currentSessionId = await GetCurrentSessionIdAsync(tenantId, cancellationToken);
+        await ValidateTermAsync(tenantId, currentSessionId, academicTermId, cancellationToken);
+        return await GetOverviewAsync(currentSessionId, academicTermId, cancellationToken);
+    }
 
-        var sessionId =
-            await GetCurrentSessionIdAsync(
-                tenantId,
-                cancellationToken);
-
-        await ValidateTermAsync(
-            tenantId,
-            sessionId,
-            academicTermId,
+    public async Task<FeesOverviewResult> GetOverviewAsync(
+        Guid academicSessionId,
+        Guid academicTermId,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = _tenantContext.TenantId;
+        var sessionIsActive = await _database.AcademicSessions.AnyAsync(
+            x => x.TenantId == tenantId && x.Id == academicSessionId && x.IsActive,
             cancellationToken);
+        if (!sessionIsActive)
+            throw new InvalidOperationException("Academic session was not found for this school.");
+        await ValidateTermAsync(tenantId, academicSessionId, academicTermId, cancellationToken);
 
         var charges =
             await _database.StudentFeeCharges
@@ -1646,53 +1685,13 @@ public sealed class FeesService : IFeesService
             charges.Sum(x =>
                 x.AmountPaid);
 
-        var studentAccountCount =
-            charges
-                .Select(x =>
-                    x.StudentId)
-                .Distinct()
-                .Count();
-
-        var balancesByStudent =
-            charges
-                .GroupBy(x =>
-                    x.StudentId)
-                .Select(group => new
-                {
-                    StudentId =
-                        group.Key,
-
-                    Total =
-                        group.Sum(x =>
-                            x.Amount),
-
-                    Paid =
-                        group.Sum(x =>
-                            x.AmountPaid),
-
-                    Balance =
-                        group.Sum(x =>
-                            x.Amount -
-                            x.AmountPaid)
-                })
-                .ToList();
-
-        var studentsOwing =
-            balancesByStudent.Count(x =>
-                x.Balance > 0m);
-
-        var fullyPaidStudents =
-            balancesByStudent.Count(x =>
-                x.Total > 0m &&
-                x.Balance <= 0m);
-
+        var studentIdsInTerm = charges.Select(x => x.StudentId).Distinct().ToArray();
         var activePayments =
             await _database.FeePayments
                 .AsNoTracking()
                 .Where(x =>
                     x.TenantId == tenantId &&
-                    x.AcademicTermId ==
-                        academicTermId &&
+                    x.AcademicTermId == academicTermId &&
                     !x.IsReversed)
                 .Select(x => new
                 {
@@ -1704,24 +1703,58 @@ public sealed class FeesService : IFeesService
                     x.Reference,
                     x.CreatedAtUtc
                 })
-                .ToListAsync(
-                    cancellationToken);
+                .ToListAsync(cancellationToken);
 
-        var totalCollected =
-            activePayments.Sum(x =>
-                x.Amount);
+        var activePaymentIds = activePayments.Select(x => x.Id).ToArray();
+        var allocatedByPayment = await _database.FeePaymentAllocations
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && activePaymentIds.Contains(x.FeePaymentId))
+            .GroupBy(x => x.FeePaymentId)
+            .Select(group => new { PaymentId = group.Key, Amount = group.Sum(x => x.Amount) })
+            .ToDictionaryAsync(x => x.PaymentId, x => x.Amount, cancellationToken);
+        var unallocatedByStudent = activePayments
+            .GroupBy(x => x.StudentId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Sum(payment => Math.Max(payment.Amount - allocatedByPayment.GetValueOrDefault(payment.Id), 0m)));
 
-        var creditBalance =
-            Math.Max(
-                totalCollected -
-                allocatedPaid,
-                0m);
+        var discountsByStudent = await _database.StudentDiscountAssignments
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && studentIdsInTerm.Contains(x.StudentId) &&
+                        (x.AcademicTermId == academicTermId || x.AcademicTermId == null) &&
+                        x.Status == FinanceRecordStatus.Active)
+            .GroupBy(x => x.StudentId)
+            .ToDictionaryAsync(group => group.Key, group => group.Sum(x => x.AppliedAmount), cancellationToken);
+        var adjustments = await _database.StudentFeeAdjustments
+            .AsNoTracking()
+            .Where(x => x.TenantId == tenantId && studentIdsInTerm.Contains(x.StudentId) &&
+                        (x.AcademicTermId == academicTermId || x.AcademicTermId == null) &&
+                        x.Status == FinanceRecordStatus.Active)
+            .ToListAsync(cancellationToken);
 
-        var totalOutstanding =
-            Math.Max(
-                totalBilled -
-                allocatedPaid,
-                0m);
+        var balancesByStudent = charges
+            .GroupBy(x => x.StudentId)
+            .Select(group =>
+            {
+                var studentAdjustments = adjustments.Where(x => x.StudentId == group.Key).ToList();
+                var debit = studentAdjustments.Where(x => x.Type is FinancialAdjustmentType.OpeningDebit or FinancialAdjustmentType.ManualDebit or FinancialAdjustmentType.CarryForwardDebit or FinancialAdjustmentType.CarryForwardTransferOutDebit).Sum(x => x.Amount);
+                var credit = studentAdjustments.Where(x => x.Type is FinancialAdjustmentType.OpeningCredit or FinancialAdjustmentType.ManualCredit or FinancialAdjustmentType.CarryForwardCredit or FinancialAdjustmentType.CarryForwardTransferOutCredit).Sum(x => x.Amount);
+                return new
+                {
+                    StudentId = group.Key,
+                    Total = group.Sum(x => x.Amount),
+                    Paid = group.Sum(x => x.AmountPaid),
+                    Balance = group.Sum(x => x.Amount - x.AmountPaid) - discountsByStudent.GetValueOrDefault(group.Key) + debit - credit - unallocatedByStudent.GetValueOrDefault(group.Key)
+                };
+            })
+            .ToList();
+
+        var studentAccountCount = balancesByStudent.Count;
+        var studentsOwing = balancesByStudent.Count(x => x.Balance > 0m);
+        var fullyPaidStudents = balancesByStudent.Count(x => x.Total > 0m && x.Balance <= 0m);
+        var totalCollected = activePayments.Sum(x => x.Amount);
+        var creditBalance = unallocatedByStudent.Values.Sum();
+        var totalOutstanding = balancesByStudent.Sum(x => Math.Max(x.Balance, 0m));
 
         var collectionRate =
             totalBilled <= 0m
@@ -1834,6 +1867,7 @@ public sealed class FeesService : IFeesService
                 .ToList();
 
         return new FeesOverviewResult(
+            academicSessionId,
             academicTermId,
             totalBilled,
             totalCollected,
