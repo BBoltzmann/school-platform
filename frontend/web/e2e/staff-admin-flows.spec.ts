@@ -38,7 +38,10 @@ async function signInAdmin(page: Page, password: string) {
   await page.goto(`/schools/${tenantEncoded}/admin/login`);
   await page.getByLabel("Email address").fill(fixture.adminEmail);
   await page.getByLabel("Password", { exact: true }).fill(password);
+  const login = page.waitForResponse(response =>
+    response.url().endsWith("/api/auth/login") && response.request().method() === "POST");
   await page.getByRole("button", { name: /sign in/i }).click();
+  expect((await login).status(), "Administrator login HTTP status").toBe(200);
   await expect(page).toHaveURL(new RegExp(`/app/${tenancy}/`), { timeout: 20_000 });
 }
 
@@ -61,7 +64,7 @@ test("administrator recovers a staff member via the browser and delivery reaches
   // The card must show the staff member's linked login (never credentials).
   await expect(page.getByRole("heading", { name: "Password Recovery" })).toBeVisible();
   await page.getByRole("button", { name: "Send recovery instructions" }).click();
-  await expect(page.getByRole("status")).toContainText("Instructions sent", { timeout: 15_000 });
+  await expect(page.getByRole("status").filter({ hasText: "Instructions sent" })).toContainText("Instructions sent", { timeout: 15_000 });
 
   // Delivery reaches the isolated inbox; the admin page never shows the code.
   const inbox = await waitForNewestEmail(beforeCount, 30_000);
