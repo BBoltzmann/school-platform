@@ -64,7 +64,7 @@ test("administrator recovers a staff member via the browser and delivery reaches
   // The card must show the staff member's linked login (never credentials).
   await expect(page.getByRole("heading", { name: "Password Recovery" })).toBeVisible();
   await page.getByRole("button", { name: "Send recovery instructions" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Instructions sent" })).toContainText("Instructions sent", { timeout: 15_000 });
+  await expect(page.locator("section").filter({ has: page.getByRole("heading", { name: "Password Recovery" }) }).getByRole("status")).toContainText("Instructions sent", { timeout: 15_000 });
 
   // Delivery reaches the isolated inbox; the admin page never shows the code.
   const inbox = await waitForNewestEmail(beforeCount, 30_000);
@@ -87,7 +87,7 @@ test("authenticated password change: verifies current password, rotates sessions
   await page.getByLabel("New password", { exact: true }).fill(newPassword);
   await page.getByLabel("Confirm new password", { exact: true }).fill(newPassword);
   await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByRole("alert")).toContainText("current password", { timeout: 10_000 });
+  await expect(page.locator("form").filter({ has: page.locator("#current-password") }).getByRole("alert")).toHaveText("The current password is incorrect.", { timeout: 10_000 });
   const stillValid = await page.request.get(`${api}/api/auth/me`, { headers: { Authorization: `Bearer ${oldToken}` } });
   expect(stillValid.status()).toBe(200);
   const oldLoginStillWorks = await page.request.post(`${api}/api/auth/login`, {
