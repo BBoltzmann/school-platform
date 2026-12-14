@@ -625,15 +625,16 @@ export function AssessmentWorkspace({
     }
   }
 
+  const eligibleStudents = gradebook?.students.filter(student => student.isEligibleForEntry !== false) ?? [];
   const enteredScores = gradebook
-    ? gradebook.students.reduce(
+    ? eligibleStudents.reduce(
         (sum, student) =>
           sum + student.scores.filter((score) => score.rawScore !== null && score.rawScore !== undefined).length,
         0,
       )
     : 0;
   const expectedScores = gradebook
-    ? gradebook.students.length * gradebook.assessments.length
+    ? eligibleStudents.length * gradebook.assessments.length
     : 0;
   const missingScores = Math.max(0, expectedScores - enteredScores);
 
@@ -1095,9 +1096,8 @@ export function AssessmentWorkspace({
             {assessments.map(
               (assessment) => (
                 <div
-                  key={
-                    assessment.id
-                  }
+                  data-testid={`assessment-${assessment.id}`}
+                  key={assessment.id}
                   className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div>
@@ -1116,14 +1116,14 @@ export function AssessmentWorkspace({
                     </div>
 
                     {gradebook && (() => {
-                      const entered = gradebook.students.filter((student) =>
+                      const entered = eligibleStudents.filter((student) =>
                         student.scores.some((score) =>
                           score.assessmentId === assessment.id && score.rawScore !== null && score.rawScore !== undefined,
                         ),
                       ).length;
                       return (
                         <p className="mt-2 text-sm font-medium">
-                          {entered} of {gradebook.students.length} students scored · {gradebook.students.length - entered} pending
+                          {entered} of {eligibleStudents.length} students scored · {eligibleStudents.length - entered} pending
                         </p>
                       );
                     })()}
@@ -1223,7 +1223,7 @@ export function AssessmentWorkspace({
           </div>
 
           {!scoreSheet.students.length && (
-            <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
+            <p role="status" className="p-5">No eligible students. Ask an administrator to check active class enrolments for this session. For parallel subjects, open Students → student → Reports → Individual parallel-subject selections and confirm the verified subject.</p>
           )}
           {/* On phones, entering one score per student is easier than scrolling a wide table. */}
           <div className="divide-y md:hidden">
@@ -1466,8 +1466,11 @@ function GradebookPanel({
         </div>
       </div>
 
+      {gradebook.students.some(student => student.isEligibleForEntry === false) && (
+        <p className="p-5 text-sm">Historical rows retain previous scores but do not count towards pending entry. Check enrolment and parallel-subject selections before making changes.</p>
+      )}
       {!gradebook.students.length && (
-        <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
+        <p role="status" className="p-5">No eligible students. Ask an administrator to check active class enrolments for this session. For parallel subjects, open Students → student → Reports → Individual parallel-subject selections and confirm the verified subject.</p>
       )}
       <p className="px-5 pt-3 text-xs text-muted-foreground md:hidden">Review each student’s scores below without horizontal scrolling.</p>
       {/* On phones the entire gradebook must be readable without sideways scrolling. */}
@@ -1482,7 +1485,7 @@ function GradebookPanel({
             <article key={student.studentId} className="min-w-0 space-y-3 p-4">
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h3 className="break-words font-semibold">{student.studentName}</h3>
+                  <h3 className="break-words font-semibold">{student.studentName}{student.isEligibleForEntry === false && " (Historical)"}</h3>
                   <p className="text-xs text-muted-foreground">{student.admissionNumber}</p>
                 </div>
                 <div className="shrink-0 text-right">
@@ -1492,7 +1495,7 @@ function GradebookPanel({
               </div>
               <p className="text-xs text-muted-foreground">
                 {completed} of {gradebook.assessments.length} assessment scores entered
-                {completed !== gradebook.assessments.length ? " · Incomplete" : ""}
+                {student.isEligibleForEntry !== false && completed !== gradebook.assessments.length ? " · Incomplete" : ""}
               </p>
               <dl className="space-y-2">
                 {gradebook.assessments.map((assessment) => {
@@ -1574,7 +1577,7 @@ function GradebookPanel({
                     <div className="font-medium">
                       {
                         student.studentName
-                      }
+                      }{student.isEligibleForEntry === false && " (Historical)"}
                     </div>
 
                     <div className="mt-1 text-xs text-muted-foreground">

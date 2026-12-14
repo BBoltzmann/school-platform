@@ -292,6 +292,7 @@ app.MapGet(
             ? Results.Ok(new
             {
                 status = "healthy",
+                revision = Environment.GetEnvironmentVariable("RAILWAY_GIT_COMMIT_SHA"),
                 database = "connected"
             })
             : Results.Problem(

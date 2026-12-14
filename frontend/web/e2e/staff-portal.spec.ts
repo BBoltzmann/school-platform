@@ -68,6 +68,18 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   const exam = ordinary.assessments[0];
   expect(exam.type).toBe("Exam");
   const sheet = `/api/assessments/${exam.assessmentId}/scores`;
+  const [prior, other] = ordinary.students;
+  const earlier = await page.request.post("/api/assessments", { data: {
+    academicTermId: fixture.term, classGroupId: fixture.class1, subjectId: fixture.subject,
+    type: "Test", title: "Earlier test", maximumScore: 10, weightPercentage: 10,
+  } });
+  expect(earlier.ok()).toBeTruthy();
+  const earlierSheet = `/api/assessments/${(await earlier.json()).id}/scores`;
+  const earlierSave = await page.request.put(earlierSheet, { data: {
+    scores: [{ studentId: prior.studentId, rawScore: 7.5 }],
+  } });
+  expect(earlierSave.ok()).toBeTruthy();
+  const examCard = `assessment-${exam.assessmentId}`;
   // Transition the very same ordinary offering to a legacy timetable group.
   const group = randomUUID();
   console.info("Exam trace", fixture.session, query.toString(), exam.assessmentId, group, ordinary.students.map((s: { studentId: string }) => s.studentId).join(","));
@@ -84,14 +96,19 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
       COMMIT;`,
   }));
   await page.reload();
-  await page.getByRole("button", { name: "Enter Scores" }).click();
-  await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(2);
+  await page.getByTestId(examCard).getByRole("button", { name: "Enter Scores" }).click();
+  await expect(page.getByTestId(examCard)).toContainText("0 of 1 students scored · 1 pending");
+  await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(1);
+  await expect(page.locator(`#mobile-score-${prior.studentId}`)).toBeEditable();
+  expect((await page.request.put(sheet, { data: {
+    scores: [{ studentId: other.studentId, rawScore: 9 }],
+  } })).status()).toBe(400);
   const score = page.locator("input[id^='mobile-score-']").first();
   await score.fill("17");
   await page.getByRole("button", { name: "Save Scores" }).first().click();
   await expect(page.getByText("Scores saved.")).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Enter Scores" }).click();
+  await page.getByTestId(examCard).getByRole("button", { name: "Enter Scores" }).click();
   await expect(page.getByText("Browser Persistence Test", { exact: true }).first()).toBeVisible();
   await expect(page.locator("input[id^='mobile-score-']").first()).toHaveValue("17");
 
@@ -99,28 +116,44 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   expect((await admin.request.post("/api/auth/login", { data: {
     email: fixture.adminEmail, password: fixture.adminPassword, tenantSlug: fixture.tenant,
   } })).ok()).toBeTruthy();
-  expect((await (await admin.request.get(gradebook)).json()).students).toHaveLength(2);
+  expect((await (await admin.request.get(gradebook)).json()).students).toHaveLength(1);
   await admin.goto(`/app/${fixture.tenant}/assessments`);
   await admin.getByRole("combobox", { name: "Academic Term", exact: true }).selectOption(fixture.term);
   await admin.getByRole("combobox", { name: "Class", exact: true }).selectOption(fixture.class1);
   await admin.getByRole("combobox", { name: "Subject", exact: true }).selectOption(fixture.subject);
-  await admin.getByRole("button", { name: "Enter Scores" }).click();
-  await expect(admin.locator("input[id^='mobile-score-']")).toHaveCount(2);
-  for (const [index, subjectId] of [fixture.subject, fixture.art].entries()) {
+  await admin.getByTestId(examCard).getByRole("button", { name: "Enter Scores" }).click();
+  await expect(admin.locator(`#mobile-score-${prior.studentId}`)).toHaveValue("17");
+  for (const [index, subjectId] of [fixture.art, fixture.subject].entries()) {
     const choice = await admin.request.put(`/api/students/${ordinary.students[index].studentId}/parallel-subject-choice`, {
       data: { academicSessionId: fixture.session, classGroupId: fixture.class1, parallelSubjectGroupId: group, subjectId },
     });
     expect(choice.ok(), await choice.text()).toBeTruthy();
+    if (index === 0) {
+      await page.reload();
+      await page.getByTestId(examCard).getByRole("button", { name: "Enter Scores" }).click();
+      await expect(page.getByText(/No eligible students/)).toBeVisible();
+      await expect(page.getByTestId(examCard)).toContainText("0 of 0 students scored · 0 pending");
+    }
   }
   for (const viewer of [admin, page]) {
     const result = await (await viewer.request.get(sheet)).json();
-    expect(result.students.map((s: { studentId: string }) => s.studentId)).toEqual([ordinary.students[0].studentId]);
+    expect(result.students.map((s: { studentId: string }) => s.studentId)).toEqual([other.studentId]);
+    const book = await (await viewer.request.get(gradebook)).json();
+    expect(book.students).toMatchObject([
+      { studentId: prior.studentId, isEligibleForEntry: false },
+      { studentId: other.studentId, isEligibleForEntry: true },
+    ]);
+    expect(book.students[0].scores).toEqual(expect.arrayContaining([
+      expect.objectContaining({ rawScore: 7.5 }),
+      expect.objectContaining({ assessmentId: exam.assessmentId, rawScore: 17 }),
+    ]));
   }
   await admin.close();
   await page.reload();
-  await page.getByRole("button", { name: "Enter Scores" }).click();
+  await page.getByTestId(examCard).getByRole("button", { name: "Enter Scores" }).click();
   await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(1);
-  await expect(page.locator("input[id^='mobile-score-']")).toHaveValue("17");
+  await expect(page.locator(`#mobile-score-${other.studentId}`)).toBeEditable();
+  await expect(page.getByTestId(examCard)).toContainText("0 of 1 students scored · 1 pending");
 
   for (const section of ["dashboard", "students"]) {
     await page.goto(`/app/${fixture.tenant}/teacher/${section}`);

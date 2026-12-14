@@ -76,6 +76,7 @@ export type GradebookScore = {
 };
 
 export type GradebookStudent = {
+  isEligibleForEntry?: boolean;
   studentId: string;
   admissionNumber: string;
   studentName: string;

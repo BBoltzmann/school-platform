@@ -52,7 +52,8 @@ public sealed record AssessmentGradebookStudentResult(
     string AdmissionNumber,
     string StudentName,
     decimal TotalWeightedScore,
-    IReadOnlyCollection<AssessmentGradebookScoreResult> Scores);
+    IReadOnlyCollection<AssessmentGradebookScoreResult> Scores,
+    bool IsEligibleForEntry);
 
 public sealed record AssessmentGradebookScoreResult(
     Guid AssessmentId,
