@@ -37,7 +37,7 @@ public sealed class SelfProfileTests
         Assert.Equal(AuthenticationFactory.AdminEmail, view.Email);
         Assert.Equal("School", view.FirstName);
         Assert.Equal("Admin", view.LastName);
-        Assert.Contains("Admin", view.Roles);
+        Assert.Contains("Administrator", view.Roles);
     }
 
     [Fact]
