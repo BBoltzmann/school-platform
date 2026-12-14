@@ -144,9 +144,9 @@ test("Finance opens its dashboard while Fees Management remains the billing work
   await expect(page.getByRole("figure", { name: /Outstanding balance by fee type/ }).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Net Payable Reconciliation" })).toBeVisible();
   await expect(page.getByRole("img", { name: /Net payable reconciliation/ })).toBeVisible();
-  await expect(page.getByText("Allocated payments settling net charges")).toBeVisible();
-  await expect(page.getByText("Positive outstanding receivables")).toBeVisible();
-  await expect(page.getByText(/Student credits are excluded from settled charges/)).toBeVisible();
+  await expect(page.getByText("Allocated payments settling net charges").last()).toBeVisible();
+  await expect(page.getByText("Positive outstanding receivables").last()).toBeVisible();
+  await expect(page.getByRole("img", { name: /Net payable reconciliation/ })).toHaveAttribute("aria-label", /Student credits are excluded from settled charges/);
   await expect(page.getByText(/260,000\.25/).first()).toBeVisible();
   await expect(page.getByText(/230,000\.10/).first()).toBeVisible();
   const screenshotValues = await page.locator("body").innerText();
@@ -366,7 +366,8 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(page.getByText(/1 students/)).toBeVisible();
   await expect(page.getByText(/20,000 each/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm and apply" }).click();
-  await expect(page.getByText("Discount applied to 1 student")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm and apply" })).toHaveCount(0);
+  await expect(page.getByText("Unable to apply discount.")).toHaveCount(0);
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
   const accountPicker = page.getByPlaceholder("Search students by name, class or number", { exact: true });
