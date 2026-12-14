@@ -67,6 +67,8 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
 
     public async Task<DiscountPreviewResult> ApplyDiscountAsync(ApplyDiscountRequest request, CancellationToken ct = default)
     {
+        if (request.IdempotencyKey?.Length > 200)
+            throw new ArgumentException("Discount idempotency key cannot exceed 200 characters.");
         var preview = await PreviewDiscountAsync(request, ct);
         var definition = await DefinitionAsync(request.DiscountDefinitionId, ct);
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);

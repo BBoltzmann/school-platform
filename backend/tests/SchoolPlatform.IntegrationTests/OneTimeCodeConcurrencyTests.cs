@@ -94,8 +94,7 @@ public sealed class OneTimeCodeConcurrentWrongCodeTests
         using var scope = factory.Services.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
         var token = await database.PasswordResetTokens.SingleAsync();
-        Assert.True(token.Attempts >= SchoolPlatform.Infrastructure.Authentication.OneTimeCodeProtection.MaxAttempts,
-            $"Expected at least 5 committed attempts, observed {token.Attempts}.");
+        Assert.Equal(SchoolPlatform.Infrastructure.Authentication.OneTimeCodeProtection.MaxAttempts, token.Attempts);
         Assert.NotNull(token.UsedAtUtc);
 
         // A consumed code is dead even with the correct value, and the old

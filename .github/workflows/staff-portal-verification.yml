@@ -174,10 +174,10 @@ jobs:
       Jwt__Key: isolated-e2e-only-signing-key-with-128-bits-of-fictional-randomness
       Jwt__Issuer: SchoolPlatform.Api
       Jwt__Audience: SchoolPlatform.Web
-      TEACHER_INVITE_BASE_URL: http://127.0.0.1:3000
+      TEACHER_INVITE_BASE_URL: http://localhost:3000
       SCHOOL_PLATFORM_API_URL: http://127.0.0.1:5221
       E2E_API_URL: http://127.0.0.1:5221
-      E2E_BASE_URL: http://127.0.0.1:3000
+      E2E_BASE_URL: http://localhost:3000
       EMAIL_PROVIDER: smtp
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: 2525
@@ -245,9 +245,9 @@ jobs:
         working-directory: frontend/web
         run: |
           npm run build || exit 1
-          npm run start -- --hostname 0.0.0.0 > /tmp/e2e-web.log 2>&1 &
+          npm run start -- --hostname localhost --port 3000 > /tmp/e2e-web.log 2>&1 &
           for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then exit 0; fi
+            if curl -fsS http://localhost:3000/login >/dev/null 2>&1; then exit 0; fi
             sleep 2
           done
           cat /tmp/e2e-web.log
