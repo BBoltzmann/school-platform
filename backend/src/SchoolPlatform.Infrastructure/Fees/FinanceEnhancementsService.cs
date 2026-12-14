@@ -79,6 +79,38 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task AdjustStudentDiscountAsync(Guid assignmentId, AdjustStudentDiscountRequest request, CancellationToken ct = default)
+    {
+        if (request.Amount <= 0m || decimal.Round(request.Amount, 2) != request.Amount)
+            throw new InvalidOperationException("Discount amount must be positive and no more than two decimal places.");
+        if (string.IsNullOrWhiteSpace(request.Reason)) throw new InvalidOperationException("A reason is required for discount changes.");
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var assignment = await db.StudentDiscountAssignments.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.Id == assignmentId && x.Status == FinanceRecordStatus.Active, ct)
+            ?? throw new InvalidOperationException("Active student discount was not found.");
+        var application = await db.DiscountApplications.SingleAsync(x => x.TenantId == TenantId && x.Id == assignment.DiscountApplicationId, ct);
+        var previousAmount = assignment.AppliedAmount;
+        assignment.Reverse();
+        var replacement = new DiscountApplication(TenantId, assignment.DiscountDefinitionId, assignment.AcademicSessionId, assignment.AcademicTermId, DiscountAudienceType.SelectedStudents, null, null, request.Amount, null, user.UserId);
+        db.DiscountApplications.Add(replacement);
+        await db.SaveChangesAsync(ct);
+        db.StudentDiscountAssignments.Add(new StudentDiscountAssignment(TenantId, assignment.StudentId, assignment.DiscountDefinitionId, replacement.Id, assignment.AcademicSessionId, assignment.AcademicTermId, request.Amount, user.UserId));
+        await AuditAsync("finance.discount.assignment.adjusted", nameof(StudentDiscountAssignment), assignment.Id, new { previousAmount, applicationId = application.Id }, new { amount = request.Amount, reason = request.Reason.Trim(), replacementApplicationId = replacement.Id }, ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task ReverseStudentDiscountAsync(Guid assignmentId, string reason, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required to reverse a student discount.");
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var assignment = await db.StudentDiscountAssignments.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.Id == assignmentId && x.Status == FinanceRecordStatus.Active, ct)
+            ?? throw new InvalidOperationException("Active student discount was not found.");
+        assignment.Reverse();
+        await AuditAsync("finance.discount.assignment.reversed", nameof(StudentDiscountAssignment), assignment.Id, new { assignment.AppliedAmount, assignment.DiscountApplicationId }, new { reason = reason.Trim() }, ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     public async Task<FinanceAdjustmentResult> CreateAdjustmentAsync(CreateAdjustmentRequest request, CancellationToken ct = default)
     {
         if (!Enum.TryParse<FinancialAdjustmentType>(request.Type, true, out var type)) throw new InvalidOperationException("Unsupported adjustment type.");

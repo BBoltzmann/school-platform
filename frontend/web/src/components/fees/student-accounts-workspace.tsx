@@ -32,7 +32,7 @@ type Account = {
   creditAdjustments?: number;
   unallocatedPaymentCredit?: number;
   ledger?: { type: string; description: string; debit: number; credit: number; occurredAtUtc: string }[];
-  discountsApplied?: { id: string; discountApplicationId: string; name: string; amount: number; isReversed: boolean }[];
+  discountsApplied?: { id: string; discountApplicationId: string; name: string; amount: number; isReversed: boolean; createdAtUtc?: string; reason?: string | null }[];
   charges: {
     id: string;
     feeStructureId: string | null;
@@ -130,6 +130,38 @@ export function StudentAccountsWorkspace({
   const [studentOpen, setStudentOpen] = useState(false);
   const [activeStudentIndex, setActiveStudentIndex] = useState(0);
 
+  async function editAppliedDiscount(discount: NonNullable<Account["discountsApplied"]>[number]) {
+    const amountText = window.prompt("New discount amount", String(discount.amount));
+    if (amountText === null) return;
+    const amount = Number(amountText);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) !== amount * 100) { setOptionalMessage("Enter a positive amount with at most two decimal places."); return; }
+    const reason = window.prompt("Reason for changing this applied discount");
+    if (!reason?.trim()) { setOptionalMessage("A reason is required for discount changes."); return; }
+    setDiscountSaving(true);
+    try {
+      const response = await fetch(`/api/fees/discounts/assignments/${discount.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount, reason: reason.trim() }) });
+      const result = await response.json();
+      if (!response.ok) { setOptionalMessage(result.error ?? "Unable to update applied discount."); return; }
+      setOptionalMessage("Applied discount updated. Prior assignment and audit history were retained.");
+      await loadAccount();
+    } catch { setOptionalMessage("Unable to update applied discount."); }
+    finally { setDiscountSaving(false); }
+  }
+
+  async function reverseAppliedDiscount(discount: NonNullable<Account["discountsApplied"]>[number]) {
+    const reason = window.prompt("Reason for cancelling this applied discount");
+    if (!reason?.trim()) { setOptionalMessage("A reason is required to cancel a discount."); return; }
+    setDiscountSaving(true);
+    try {
+      const response = await fetch(`/api/fees/discounts/assignments/${discount.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: reason.trim() }) });
+      const result = await response.json();
+      if (!response.ok) { setOptionalMessage(result.error ?? "Unable to reverse applied discount."); return; }
+      setOptionalMessage("Applied discount cancelled. Its history remains on the account.");
+      await loadAccount();
+    } catch { setOptionalMessage("Unable to reverse applied discount."); }
+    finally { setDiscountSaving(false); }
+  }
+
   async function loadAccount() {
     if (
       !studentId ||
@@ -198,7 +230,7 @@ export function StudentAccountsWorkspace({
     if (!Number.isFinite(amount) || amount <= 0) { setOptionalMessage("Enter a positive discount amount."); return; }
     setDiscountSaving(true);
     try {
-      const response = await fetch("/api/fees/discounts/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ discountDefinitionId: definition.id, academicSessionId: setup.currentSession.id, academicTermId, audienceType: "SelectedStudents", studentIds: [studentId], amountOverride: amount, idempotencyKey: `student:${studentId}:${definition.id}:${academicTermId}` }) });
+      const response = await fetch("/api/fees/discounts/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ discountDefinitionId: definition.id, academicSessionId: setup.currentSession.id, academicTermId, audienceType: "SelectedStudents", studentIds: [studentId], amountOverride: amount, idempotencyKey: `student:${studentId}:${definition.id}:${academicTermId}:${crypto.randomUUID()}` }) });
       const result = await response.json();
       if (!response.ok) { setOptionalMessage(result.error ?? "Unable to apply discount."); return; }
       setOptionalMessage("Discount applied to this student.");
@@ -486,7 +518,7 @@ export function StudentAccountsWorkspace({
             </div>
             {account.ledger && account.ledger.length > 0 && <div className="mt-5 overflow-x-auto"><table className="w-full text-sm"><thead className="border-b text-left"><tr><th className="py-2">Activity</th><th className="py-2">Description</th><th className="py-2 text-right">Debit</th><th className="py-2 text-right">Credit</th></tr></thead><tbody className="divide-y">{account.ledger.map((entry, index) => <tr key={`${entry.type}-${entry.occurredAtUtc}-${index}`}><td className="py-2 capitalize">{entry.type}</td><td className="py-2">{entry.description}</td><td className="py-2 text-right">{entry.debit ? money(entry.debit) : "—"}</td><td className="py-2 text-right">{entry.credit ? money(entry.credit) : "—"}</td></tr>)}</tbody></table></div>}
             <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => void applyStudentDiscount()} disabled={discountSaving}>{discountSaving && <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />}Add discount</Button><Button size="sm" variant="outline" onClick={() => void addPreviousBalance()}>Add previous balance</Button></div>
-            {account.discountsApplied?.filter(x => !x.isReversed).map(discount => <div className="mt-3 flex items-center justify-between rounded border p-2 text-sm" key={discount.id}><span>{discount.name} — {money(discount.amount)}</span><button className="text-red-700 hover:underline" onClick={async () => { const reason = window.prompt("Reason for reversal"); if (!reason) return; const response = await fetch(`/api/fees/discounts/applications/${discount.discountApplicationId}/reverse`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) }); if (!response.ok) { setOptionalMessage("Unable to reverse discount."); return; } setOptionalMessage("Discount reversed."); await loadAccount(); }}>Reverse discount</button></div>)}
+            {account.discountsApplied?.map(discount => <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border p-2 text-sm" key={discount.id}><span>{discount.name} — {money(discount.amount)}{discount.isReversed ? <span className="ml-2 text-xs text-muted-foreground">Cancelled · retained in history</span> : <span className="ml-2 text-xs text-emerald-700">Active</span>}{discount.reason && <span className="ml-2 text-xs text-muted-foreground">Reason: {discount.reason}</span>}{discount.createdAtUtc && <time className="ml-2 text-xs text-muted-foreground" dateTime={discount.createdAtUtc}>{new Date(discount.createdAtUtc).toLocaleDateString()}</time>}</span>{!discount.isReversed && <span className="flex gap-3"><button disabled={discountSaving} className="text-primary hover:underline disabled:opacity-50" onClick={() => void editAppliedDiscount(discount)}>Edit amount</button><button disabled={discountSaving} className="text-red-700 hover:underline disabled:opacity-50" onClick={() => void reverseAppliedDiscount(discount)}>Cancel discount</button></span>}</div>)}
           </section>
 
           <section className="rounded-xl border bg-card p-5">

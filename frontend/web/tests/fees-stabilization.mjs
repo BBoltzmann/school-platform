@@ -11,7 +11,7 @@ test("student accounts retain the detailed account workflow and finance actions"
   assert.match(page, /Add discount/);
   assert.match(page, /Add previous balance/);
   assert.match(page, /discountsApplied/);
-  assert.match(page, /Reverse discount/);
+  assert.match(page, /Cancel discount/);
 });
 
 test("student account picker searches and displays class-first identity safely", () => {

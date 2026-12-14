@@ -194,7 +194,8 @@ public sealed record StudentDiscountResult(
     string Name,
     decimal Amount,
     bool IsReversed,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string? Reason = null);
 
 public sealed record StudentFeeLedgerEntryResult(
     string Type,
