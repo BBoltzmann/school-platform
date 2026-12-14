@@ -687,18 +687,23 @@ public sealed class AssessmentService : IAssessmentService
                     score.AcademicAssessment.AcademicTermId == assessment.AcademicTermId &&
                     score.AcademicAssessment.ClassGroupId == assessment.ClassGroupId &&
                     score.AcademicAssessment.SubjectId == assessment.SubjectId))))
-            // A parallel alternative is not assigned to every pupil in the class.
+            // Legacy timetable groups only restrict enrolment once the group has choices.
             // Previously scored rows remain visible in historical gradebook review.
             .Where(x => !_database.ParallelSubjectGroupMembers.Any(m =>
                     m.TenantId == tenantId && m.ClassSubject.SubjectId == assessment.SubjectId &&
                     m.ClassSubject.ClassGroupId == assessment.ClassGroupId &&
                     m.ParallelSubjectGroup.IsActive &&
                     m.ParallelSubjectGroup.AcademicSessionId == assessment.AcademicSessionId &&
-                    m.ParallelSubjectGroup.ClassGroupId == assessment.ClassGroupId) ||
-                _database.StudentParallelSubjectChoices.Any(c =>
-                    c.TenantId == tenantId && c.StudentId == x.StudentId &&
-                    c.ClassGroupId == assessment.ClassGroupId &&
-                    c.AcademicSessionId == assessment.AcademicSessionId && c.SubjectId == assessment.SubjectId) ||
+                    m.ParallelSubjectGroup.ClassGroupId == assessment.ClassGroupId &&
+                    _database.StudentParallelSubjectChoices.Any(c =>
+                        c.TenantId == tenantId && c.ClassGroupId == assessment.ClassGroupId &&
+                        c.AcademicSessionId == assessment.AcademicSessionId &&
+                        c.ParallelSubjectGroupId == m.ParallelSubjectGroupId) &&
+                    !_database.StudentParallelSubjectChoices.Any(c =>
+                        c.TenantId == tenantId && c.ClassGroupId == assessment.ClassGroupId &&
+                        c.AcademicSessionId == assessment.AcademicSessionId &&
+                        c.ParallelSubjectGroupId == m.ParallelSubjectGroupId &&
+                        c.StudentId == x.StudentId && c.SubjectId == assessment.SubjectId)) ||
                 (includePreviouslyScored && _database.AcademicAssessmentScores.Any(sc =>
                     sc.TenantId == tenantId && sc.StudentId == x.StudentId && !sc.IsVoided &&
                     sc.AcademicAssessment.SubjectId == assessment.SubjectId &&

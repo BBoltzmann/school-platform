@@ -3,10 +3,11 @@ name: Staff portal verification
 on:
   push:
     branches:
-      - arena/3f0adfdc-school-platform
+      - arena/**
     paths:
       - .github/workflows/staff-portal-verification.yml
       - backend/src/SchoolPlatform.Api/Endpoints/AssessmentSetupEndpoints.cs
+      - backend/src/SchoolPlatform.Infrastructure/Assessments/AssessmentService.cs
       - backend/src/SchoolPlatform.Infrastructure/Teacher/TeacherPortalService.cs
       - backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs
       - frontend/web/package.json

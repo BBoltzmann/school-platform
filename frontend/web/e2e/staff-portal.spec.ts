@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-type Fixture = { tenant: string; password: string; eligible: string; ineligible: string; past: string; class1: string; class2: string; pastClass: string; subject: string; term: string };
+type Fixture = { session: string; art: string; adminEmail: string; adminPassword: string; tenant: string; password: string; eligible: string; ineligible: string; past: string; class1: string; class2: string; pastClass: string; subject: string; term: string };
 const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e", "fixture.json"), "utf8")) as Fixture;
 const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
@@ -53,11 +55,36 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
 
   await expect(addAssessment).toBeEnabled();
   await addAssessment.click();
+  await page.locator("select").filter({ has: page.locator('option[value="Exam"]') }).selectOption("Exam");
   await page.getByPlaceholder("e.g. Test 1").fill("Browser Persistence Test");
   await page.getByLabel("Maximum Score").fill("20");
   await page.getByLabel("Weight (%)").fill("20");
   await page.getByRole("button", { name: "Create Score Sheet" }).click();
   await expect(page.getByText("Browser Persistence Test")).toBeVisible();
+  const query = new URLSearchParams({ academicTermId: fixture.term, classGroupId: fixture.class1, subjectId: fixture.subject });
+  const gradebook = `/api/assessments/gradebook?${query}`;
+  const ordinary = await (await page.request.get(gradebook)).json();
+  expect(ordinary.students).toHaveLength(2);
+  const exam = ordinary.assessments[0];
+  expect(exam.type).toBe("Exam");
+  const sheet = `/api/assessments/${exam.id}/scores`;
+  // Transition the very same ordinary offering to a legacy timetable group.
+  const group = randomUUID();
+  console.info("Exam trace", query.toString(), exam.id, group, ordinary.students.map((s: { studentId: string }) => s.studentId));
+  console.info(execFileSync("psql", ["-h", "127.0.0.1", "-U", "e2e_user", "-d", "school_e2e", "-v", "ON_ERROR_STOP=1"], {
+    env: { ...process.env, PGPASSWORD: "e2e_disposable_only" }, encoding: "utf8",
+    input: `BEGIN;
+      SELECT "Id" AS assignment FROM teaching_assignments WHERE "ClassGroupId"='${fixture.class1}' AND "SubjectId"='${fixture.subject}' AND "IsActive";
+      INSERT INTO class_subjects ("Id","TenantId","ClassGroupId","SubjectId","CreatedAtUtc","IsActive")
+      SELECT gen_random_uuid(),"TenantId",'${fixture.class1}',"Id",now(),true FROM subjects WHERE "Id" IN ('${fixture.subject}','${fixture.art}') ON CONFLICT DO NOTHING;
+      INSERT INTO parallel_subject_groups ("Id","TenantId","ClassGroupId","AcademicSessionId","CreatedAtUtc","IsActive")
+      SELECT '${group}',"TenantId",'${fixture.class1}','${fixture.session}',now(),true FROM subjects WHERE "Id"='${fixture.subject}';
+      INSERT INTO parallel_subject_group_members ("Id","TenantId","ParallelSubjectGroupId","ClassSubjectId","CreatedAtUtc")
+      SELECT gen_random_uuid(),"TenantId",'${group}',"Id",now() FROM class_subjects WHERE "ClassGroupId"='${fixture.class1}' RETURNING "ClassSubjectId";
+      COMMIT;`,
+  }));
+  await page.reload();
+  await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(2);
   const score = page.locator("input[id^='mobile-score-']").first();
   await score.fill("17");
   await page.getByRole("button", { name: "Save Scores" }).first().click();
@@ -65,6 +92,26 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await page.reload();
   await expect(page.getByText("Browser Persistence Test")).toBeVisible();
   await expect(page.locator("input[id^='mobile-score-']").first()).toHaveValue("17");
+
+  const admin = await browser.newPage();
+  expect((await admin.request.post("/api/auth/login", { data: {
+    email: fixture.adminEmail, password: fixture.adminPassword, tenantSlug: fixture.tenant,
+  } })).ok()).toBeTruthy();
+  expect((await (await admin.request.get(gradebook)).json()).students).toHaveLength(2);
+  for (const [index, subjectId] of [fixture.subject, fixture.art].entries()) {
+    const choice = await admin.request.put(`/api/students/${ordinary.students[index].studentId}/parallel-subject-choice`, {
+      data: { academicSessionId: fixture.session, classGroupId: fixture.class1, parallelSubjectGroupId: group, subjectId },
+    });
+    expect(choice.ok(), await choice.text()).toBeTruthy();
+  }
+  for (const viewer of [admin, page]) {
+    const result = await (await viewer.request.get(sheet)).json();
+    expect(result.students.map((s: { studentId: string }) => s.studentId)).toEqual([ordinary.students[0].studentId]);
+  }
+  await admin.close();
+  await page.reload();
+  await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(1);
+  await expect(page.locator("input[id^='mobile-score-']")).toHaveValue("17");
 
   for (const section of ["dashboard", "students"]) {
     await page.goto(`/app/${fixture.tenant}/teacher/${section}`);
