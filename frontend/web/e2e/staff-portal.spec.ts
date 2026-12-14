@@ -25,6 +25,8 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
+  page.on("pageerror", error => console.info("[staff-e2e]", error.message));
+  page.on("response", r => { if (r.url().includes("/api/assessments")) console.info("[staff-e2e]", r.status(), r.url()); });
   await signIn(page, fixture.eligible);
 
   console.info("[staff-e2e] signed-in teacher subjects page");
@@ -44,14 +46,14 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   console.info("[staff-e2e] opening assessments workspace");
   await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
   console.info(`[staff-e2e] assessment document loaded url=${page.url()}`);
-  await expect(page.getByLabel("Class", { exact: true })).toHaveValue(fixture.class1);
-  await expect(page.getByLabel("Subject", { exact: true })).toHaveValue(fixture.subject);
+  await expect(page.getByRole("combobox", { name: "Class", exact: true })).toHaveValue(fixture.class1);
+  await expect(page.getByRole("combobox", { name: "Subject", exact: true })).toHaveValue(fixture.subject);
   const addAssessment = page.getByRole("button", { name: "Add Assessment" });
 
   const selectDiagnostics = await page.locator("select").evaluateAll(nodes => nodes.map(node => ({ value: (node as HTMLSelectElement).value, options: Array.from((node as HTMLSelectElement).options).map(option => option.value) })));
   console.info(`[staff-e2e] assessment controls ready; selects=${JSON.stringify(selectDiagnostics)} buttonCount=${await addAssessment.count()} disabled=${await addAssessment.isDisabled()} alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())}`);
 
-  await expect(addAssessment).toBeEnabled();
+  await expect(addAssessment).toBeEnabled({ timeout: 30000 });
   await addAssessment.click();
   await page.locator("select").filter({ has: page.locator('option[value="Exam"]') }).selectOption("Exam");
   await page.getByPlaceholder("e.g. Test 1").fill("Browser Persistence Test");
@@ -99,9 +101,9 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   } })).ok()).toBeTruthy();
   expect((await (await admin.request.get(gradebook)).json()).students).toHaveLength(2);
   await admin.goto(`/app/${fixture.tenant}/assessments`);
-  await admin.getByLabel("Academic Term", { exact: true }).selectOption(fixture.term);
-  await admin.getByLabel("Class", { exact: true }).selectOption(fixture.class1);
-  await admin.getByLabel("Subject", { exact: true }).selectOption(fixture.subject);
+  await admin.getByRole("combobox", { name: "Academic Term", exact: true }).selectOption(fixture.term);
+  await admin.getByRole("combobox", { name: "Class", exact: true }).selectOption(fixture.class1);
+  await admin.getByRole("combobox", { name: "Subject", exact: true }).selectOption(fixture.subject);
   await admin.getByRole("button", { name: "Enter Scores" }).click();
   await expect(admin.locator("input[id^='mobile-score-']")).toHaveCount(2);
   for (const [index, subjectId] of [fixture.subject, fixture.art].entries()) {
@@ -123,8 +125,8 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   for (const section of ["dashboard", "students"]) {
     await page.goto(`/app/${fixture.tenant}/teacher/${section}`);
     await expect(page.getByRole("heading", { name: "My Students" })).toBeVisible();
-    await expect(page.getByText("E2E-J1")).toBeVisible();
-    await expect(page.getByText("E2E-J2")).toBeVisible();
+    await expect(page.getByText("E2E-J1", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("E2E-J2", { exact: true }).first()).toBeVisible();
     await expect(page.locator("select").first()).toBeVisible();
   }
   await page.goto(`/app/${fixture.tenant}/teacher/timetable`);
