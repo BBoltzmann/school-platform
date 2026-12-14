@@ -274,7 +274,7 @@ test("Finance opens its dashboard while Fees Management remains the billing work
     };
   });
   writeFileSync(join(process.cwd(), "e2e", "finance-reconciliation.json"), JSON.stringify(snapshots, null, 2));
-  await expect(page.getByText(/12\.34/).first()).toBeVisible();
+  await expect(page.getByText(/12\.34/).last()).toBeVisible();
   await expect(page.getByText(/40,000\.00/)).toHaveCount(0);
   await expect(page.getByText(/260,000\.25/)).toHaveCount(0);
   await expect(page.getByText(/60,000\.15/)).toHaveCount(0);
@@ -366,8 +366,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(page.getByText(/1 students/)).toBeVisible();
   await expect(page.getByText(/20,000 each/)).toBeVisible();
   await page.getByRole("button", { name: "Confirm and apply" }).click();
-  await expect(page.getByRole("button", { name: "Confirm and apply" })).toHaveCount(0);
-  await expect(page.getByText("Unable to apply discount.")).toHaveCount(0);
+  await expect(page.getByText(/Discount applied to 1 student/)).toBeVisible();
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
   const accountPicker = page.getByPlaceholder("Search students by name, class or number", { exact: true });
