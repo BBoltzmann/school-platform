@@ -48,6 +48,29 @@ public sealed class User : Entity
     public ICollection<TenantMembership> Memberships { get; private set; }
         = new List<TenantMembership>();
 
+    /// <summary>
+    /// Updates personal first/last name with the same rules as creation.
+    /// This is the only personal identity the self-service profile endpoint
+    /// changes; tenant-mandatory fields are not affected.
+    /// </summary>
+    public void UpdatePersonalDetails(string firstName, string lastName)
+    {
+        if (string.IsNullOrWhiteSpace(firstName))
+            throw new ArgumentException("First name is required.", nameof(firstName));
+
+        if (string.IsNullOrWhiteSpace(lastName))
+            throw new ArgumentException("Last name is required.", nameof(lastName));
+
+        if (firstName.Trim().Length > 100)
+            throw new ArgumentException("First name cannot exceed 100 characters.", nameof(firstName));
+
+        if (lastName.Trim().Length > 100)
+            throw new ArgumentException("Last name cannot exceed 100 characters.", nameof(lastName));
+
+        FirstName = firstName.Trim();
+        LastName = lastName.Trim();
+    }
+
     public void SetPasswordHash(string passwordHash)
     {
         if (string.IsNullOrWhiteSpace(passwordHash))
