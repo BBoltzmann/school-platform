@@ -37,6 +37,8 @@ level=$(post /api/academics/levels '{"name":"Junior Secondary","category":"Secon
 level_id=$(jq -er .id <<<"$level")
 math=$(post /api/academics/subjects '{"name":"Mathematics","code":"MATH-E2E","category":"Core"}' "$admin_token")
 math_id=$(jq -er .id <<<"$math")
+art=$(post /api/academics/subjects '{"name":"Art","code":"ART-E2E","category":"Core"}' "$admin_token")
+art_id=$(jq -er .id <<<"$art")
 
 make_class() { post /api/academics/classes '{"campusId":"'"$campus_id"'","academicLevelId":"'"$level_id"'","name":"'"$1"'"}' "$admin_token"; }
 c1=$(make_class 'JSS 1'); c1_id=$(jq -er .id <<<"$c1")
@@ -75,5 +77,5 @@ invite_and_activate "$ineligible_id" denied@e2e-school.test
 invite_and_activate "$past_id" past@e2e-school.test
 
 cat > frontend/web/e2e/fixture.json <<EOF
-{"tenant":"e2e-school","password":"$TEACHER_PASSWORD","eligible":"eligible@e2e-school.test","ineligible":"denied@e2e-school.test","past":"past@e2e-school.test","class1":"$c1_id","class2":"$c2_id","pastClass":"$cold_id","subject":"$math_id","term":"$(jq -er .id <<<"$term")","adminEmail":"$ADMIN","adminPassword":"$ADMIN_PASSWORD"}
+{"art":"$art_id","session":"$session_id","tenant":"e2e-school","password":"$TEACHER_PASSWORD","eligible":"eligible@e2e-school.test","ineligible":"denied@e2e-school.test","past":"past@e2e-school.test","class1":"$c1_id","class2":"$c2_id","pastClass":"$cold_id","subject":"$math_id","term":"$(jq -er .id <<<"$term")","adminEmail":"$ADMIN","adminPassword":"$ADMIN_PASSWORD"}
 EOF

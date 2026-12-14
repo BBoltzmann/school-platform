@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - arena/3f0adfdc-school-platform
+      - arena/b71c746d-school-platform
     paths:
       - .github/workflows/staff-portal-verification.yml
       - backend/src/SchoolPlatform.Api/Endpoints/AssessmentSetupEndpoints.cs
+      - backend/src/SchoolPlatform.Infrastructure/Assessments/AssessmentService.cs
       - backend/src/SchoolPlatform.Infrastructure/Teacher/TeacherPortalService.cs
       - backend/tests/SchoolPlatform.IntegrationTests/TeacherAssessmentSetupTests.cs
       - frontend/web/package.json
@@ -242,7 +244,8 @@ jobs:
       - name: Start Next.js frontend
         working-directory: frontend/web
         run: |
-          npm run dev -- --hostname 0.0.0.0 > /tmp/e2e-web.log 2>&1 &
+          npm run build || exit 1
+          npm run start -- --hostname 0.0.0.0 > /tmp/e2e-web.log 2>&1 &
           for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:3000/login >/dev/null 2>&1; then exit 0; fi
             sleep 2
@@ -254,7 +257,8 @@ jobs:
         run: |
           set +e
           # Staff-owned specs only: the finance spec belongs to finance-verification.yml.
-          npx playwright test staff-portal.spec.ts staff-admin-flows.spec.ts 2>&1 | tee /tmp/e2e-playwright.log
+          # The admin suite rotates the shared fixture password. Run it last.
+          (npx playwright test staff-portal.spec.ts && npx playwright test staff-admin-flows.spec.ts) 2>&1 | tee /tmp/e2e-playwright.log
           result=${PIPESTATUS[0]}
           tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"
@@ -271,7 +275,9 @@ jobs:
               raise SystemExit(0)
           text = log.read_text(errors='replace')
           lines = text.splitlines()
-          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/'))]
+          trace = [line for line in lines if "Exam trace" in line or "assignment" in line or "ClassSubjectId" in line or (len(line.strip()) == 36 and line.count("-") == 4)]
+          print("::notice title=Fictional exam trace::" + " | ".join(trace)[:2000])
+          relevant = [line for line in lines if any(key in line.lower() for key in ('error:', 'failed', 'expect(', 'timeout', 'timed out', 'tests/', '[staff-e2e]', 'exam trace', 'expected:', 'received:', ' > ', 'psql:', 'assignment', 'classsubjectid'))]
           excerpt = chr(10).join((relevant[-18:] or lines[-18:]))[-5000:]
           escaped = excerpt.replace('%', '%25').replace(chr(13), '%0D').replace(chr(10), '%0A')
           print('::error title=Playwright browser diagnostics::' + escaped)

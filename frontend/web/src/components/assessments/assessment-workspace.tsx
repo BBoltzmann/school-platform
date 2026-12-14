@@ -1209,7 +1209,7 @@ export function AssessmentWorkspace({
               onClick={
                 saveScores
               }
-              disabled={saving}
+              disabled={saving || !scoreSheet.students.length}
               className="bg-tenant-primary text-black hover:bg-tenant-primary/90"
             >
               {saving ? (
@@ -1222,6 +1222,9 @@ export function AssessmentWorkspace({
             </Button>
           </div>
 
+          {!scoreSheet.students.length && (
+            <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
+          )}
           {/* On phones, entering one score per student is easier than scrolling a wide table. */}
           <div className="divide-y md:hidden">
             {scoreSheet.students.map((student) => {
@@ -1267,7 +1270,7 @@ export function AssessmentWorkspace({
               <Button
                 type="button"
                 onClick={saveScores}
-                disabled={saving}
+                disabled={saving || !scoreSheet.students.length}
                 className="w-full bg-tenant-primary text-black hover:bg-tenant-primary/90"
               >
                 {saving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
@@ -1463,12 +1466,13 @@ function GradebookPanel({
         </div>
       </div>
 
+      {!gradebook.students.length && (
+        <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
+      )}
       <p className="px-5 pt-3 text-xs text-muted-foreground md:hidden">Review each student’s scores below without horizontal scrolling.</p>
       {/* On phones the entire gradebook must be readable without sideways scrolling. */}
       <div className="divide-y md:hidden" aria-label="Subject gradebook by student">
-        {gradebook.students.length === 0 ? (
-          <p className="p-5 text-sm text-muted-foreground">No students in this gradebook.</p>
-        ) : gradebook.students.map((student) => {
+        {gradebook.students.map((student) => {
           const completed = gradebook.assessments.filter((assessment) =>
             student.scores.some((score) =>
               score.assessmentId === assessment.assessmentId && score.rawScore != null
@@ -1661,13 +1665,10 @@ function Field({
     React.ReactNode;
 }) {
   return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">
-        {label}
-      </label>
-
+    <label className="block space-y-2">
+      <span className="block text-sm font-medium">{label}</span>
       {children}
-    </div>
+    </label>
   );
 }
 
