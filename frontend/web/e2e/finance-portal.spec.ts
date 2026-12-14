@@ -368,6 +368,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   const applyResponsePromise = page.waitForResponse(response => response.url().includes("/api/fees/discounts/apply") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Confirm and apply" }).click();
   const applyResponse = await applyResponsePromise;
+  expect(applyResponse.request().postDataJSON().idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
   const applyResponseBody = await applyResponse.text();
   console.info(`[finance-e2e] apply response status=${applyResponse.status()} body=${applyResponseBody.slice(0, 500)}`);
   expect(applyResponse.status(), `Discount apply BFF response: ${applyResponseBody}`).toBe(200);
@@ -379,23 +380,26 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await accountPicker.fill("Ada");
   await page.getByRole("option", { name: /Ada Lovelace/ }).first().click();
   await page.getByRole("button", { name: "View Account" }).click();
-  await expect(page.getByText("Browser Discount —")).toBeVisible();
+  const rows = page.getByTestId("applied-discount").filter({ hasText: "Browser Discount —" });
+  const active = rows.filter({ hasText: "Active" });
+  await expect(active).toContainText("₦20,000");
   const outstandingValue = async () => Number((await page.getByTestId("metric-outstanding").innerText()).replace(/[^0-9]/g, ""));
   const paidValue = await page.getByTestId("metric-paid").innerText();
   const originalBalanceWithAppliedDiscount = await outstandingValue();
   const editAnswers = ["25000", "Approved increase for browser verification"];
   const editDialog = async (dialog: import("@playwright/test").Dialog) => { await dialog.accept(editAnswers.shift() ?? ""); };
   page.on("dialog", editDialog);
-  await page.getByRole("button", { name: "Edit amount" }).click();
+  await active.getByRole("button", { name: "Edit amount" }).click();
   await page.off("dialog", editDialog);
-  await expect(page.getByText(/Browser Discount — ₦25,000/)).toBeVisible();
+  await expect(active).toContainText("₦25,000");
   await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount - 5_000);
   await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
   const cancelDialog = async (dialog: import("@playwright/test").Dialog) => { await dialog.accept("Approved cancellation for browser verification"); };
   page.on("dialog", cancelDialog);
-  await page.getByRole("button", { name: "Cancel discount" }).click();
+  await active.getByRole("button", { name: "Cancel discount" }).click();
   await page.off("dialog", cancelDialog);
-  await expect(page.getByText(/Cancelled · retained in history/)).toBeVisible();
+  await expect(rows.filter({ hasText: "Cancelled · retained in history" })).toHaveCount(2);
+  await expect(active).toHaveCount(0);
   await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount + 20_000);
   await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
 
@@ -408,7 +412,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   page.on("dialog", reapplyDialog);
   await page.getByRole("button", { name: "Add discount" }).click();
   await page.off("dialog", reapplyDialog);
-  await expect(page.getByText(/Browser Discount — ₦20,000/)).toBeVisible();
+  await expect(active).toContainText("₦20,000");
   await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount);
   await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
 
@@ -418,7 +422,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await secondPicker.fill("Ayo");
   await page.getByRole("option", { name: /Ayo Obi/ }).first().click();
   await page.getByRole("button", { name: "View Account" }).click();
-  await expect(page.getByText(/Ayo Obi/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Ayo Obi/ })).toBeVisible();
   await expect(page.getByText("Browser Discount")).toHaveCount(0);
 
   await context.close();
