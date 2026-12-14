@@ -702,7 +702,7 @@ function Metric({
   value: string;
 }) {
   return (
-    <div className="rounded-xl border bg-card p-5">
+    <div className="rounded-xl border bg-card p-5" data-testid={`metric-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <div className="text-xs text-muted-foreground">
         {label}
       </div>

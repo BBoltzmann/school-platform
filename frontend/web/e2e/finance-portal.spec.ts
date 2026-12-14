@@ -375,6 +375,37 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.getByRole("option", { name: /Ada Lovelace/ }).first().click();
   await page.getByRole("button", { name: "View Account" }).click();
   await expect(page.getByText("Browser Discount —")).toBeVisible();
+  const outstandingValue = async () => Number((await page.getByTestId("metric-outstanding").innerText()).replace(/[^0-9]/g, ""));
+  const paidValue = await page.getByTestId("metric-paid").innerText();
+  const originalBalanceWithAppliedDiscount = await outstandingValue();
+  const editAnswers = ["25000", "Approved increase for browser verification"];
+  const editDialog = async (dialog: import("@playwright/test").Dialog) => { await dialog.accept(editAnswers.shift() ?? ""); };
+  page.on("dialog", editDialog);
+  await page.getByRole("button", { name: "Edit amount" }).click();
+  await page.off("dialog", editDialog);
+  await expect(page.getByText(/Browser Discount — ₦25,000/)).toBeVisible();
+  await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount - 5_000);
+  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
+  const cancelDialog = async (dialog: import("@playwright/test").Dialog) => { await dialog.accept("Approved cancellation for browser verification"); };
+  page.on("dialog", cancelDialog);
+  await page.getByRole("button", { name: "Cancel discount" }).click();
+  await page.off("dialog", cancelDialog);
+  await expect(page.getByText(/Cancelled · retained in history/)).toBeVisible();
+  await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount + 20_000);
+  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
+
+  const reapplyDialog = async (dialog: import("@playwright/test").Dialog) => {
+    if (dialog.message().startsWith("Enter the discount id")) {
+      const match = dialog.message().match(/([0-9a-f-]{36}) — Browser Discount/i);
+      await dialog.accept(match?.[1] ?? "");
+    } else await dialog.accept("20000");
+  };
+  page.on("dialog", reapplyDialog);
+  await page.getByRole("button", { name: "Add discount" }).click();
+  await page.off("dialog", reapplyDialog);
+  await expect(page.getByText(/Browser Discount — ₦20,000/)).toBeVisible();
+  await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount);
+  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
   const secondPicker = page.getByPlaceholder("Search students by name, class or number", { exact: true });
