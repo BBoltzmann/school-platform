@@ -1744,6 +1744,11 @@ public sealed class FeesService : IFeesService
                     StudentId = group.Key,
                     Total = group.Sum(x => x.Amount),
                     Paid = group.Sum(x => x.AmountPaid),
+                    Discount = discountsByStudent.GetValueOrDefault(group.Key),
+                    Debit = debit,
+                    Credit = credit,
+                    NetCharges = group.Sum(x => x.Amount) - discountsByStudent.GetValueOrDefault(group.Key) + debit - credit,
+                    Unallocated = unallocatedByStudent.GetValueOrDefault(group.Key),
                     Balance = group.Sum(x => x.Amount - x.AmountPaid) - discountsByStudent.GetValueOrDefault(group.Key) + debit - credit - unallocatedByStudent.GetValueOrDefault(group.Key)
                 };
             })
@@ -1755,6 +1760,15 @@ public sealed class FeesService : IFeesService
         var totalCollected = activePayments.Sum(x => x.Amount);
         var creditBalance = unallocatedByStudent.Values.Sum();
         var totalOutstanding = balancesByStudent.Sum(x => Math.Max(x.Balance, 0m));
+        // Reconcile independently per student: student credits never offset another
+        // student's receivable. Only allocated payments settling that student's
+        // net charges count as settled; unallocated cash is exposed separately.
+        var netPayable = balancesByStudent.Sum(x => Math.Max(x.NetCharges, 0m));
+        var settledCharges = balancesByStudent.Sum(x => Math.Min(Math.Max(x.NetCharges, 0m), Math.Max(x.Paid, 0m)));
+        var unallocatedCashApplied = balancesByStudent.Sum(x => Math.Min(Math.Max(x.NetCharges - x.Paid, 0m), x.Unallocated));
+        var totalDiscounts = balancesByStudent.Sum(x => x.Discount);
+        var debitAdjustments = balancesByStudent.Sum(x => x.Debit);
+        var creditAdjustments = balancesByStudent.Sum(x => x.Credit);
 
         var collectionRate =
             totalBilled <= 0m
@@ -1879,7 +1893,13 @@ public sealed class FeesService : IFeesService
             fullyPaidStudents,
             topOutstanding,
             paymentResults,
-            collectionsByFeeItem);
+            collectionsByFeeItem,
+            netPayable,
+            settledCharges,
+            unallocatedCashApplied,
+            totalDiscounts,
+            debitAdjustments,
+            creditAdjustments);
     }
 
     private async Task<Guid> GetCurrentSessionIdAsync(

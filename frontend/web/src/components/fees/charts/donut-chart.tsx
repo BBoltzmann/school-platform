@@ -5,6 +5,7 @@ import { feeTypeColor } from "../fees-format";
 export type DonutSlice = {
   label: string;
   value: number;
+  color?: string;
 };
 
 const SIZE = 168;
@@ -42,7 +43,7 @@ export function DonutChart({
     const length = fraction * CIRCUMFERENCE;
     const start = offset;
     offset += length;
-    return { ...slice, color: feeTypeColor(index), start, length };
+    return { ...slice, color: slice.color ?? feeTypeColor(index), start, length };
   });
 
   return (
@@ -78,7 +79,7 @@ export function DonutChart({
                   transform="rotate(-90)"
                   opacity={arc.length > 0 ? 1 : 0}
                 >
-                  <title>{`${arc.label}: ${Math.round((arc.value / safeTotal) * 100)}%`}</title>
+                  <title>{`${arc.label}: ₦${arc.value.toLocaleString()} (${Math.round((arc.value / safeTotal) * 100)}%)`}</title>
                 </circle>
               ))
             ) : null}

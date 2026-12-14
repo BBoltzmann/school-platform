@@ -20,7 +20,13 @@ public sealed record FeesOverviewResult(
     int FullyPaidStudents,
     IReadOnlyCollection<OutstandingStudentResult> TopOutstanding,
     IReadOnlyCollection<RecentFeePaymentResult> RecentPayments,
-    IReadOnlyCollection<FeeItemCollectionResult> CollectionsByFeeItem);
+    IReadOnlyCollection<FeeItemCollectionResult> CollectionsByFeeItem,
+    decimal NetPayable = 0m,
+    decimal SettledCharges = 0m,
+    decimal UnallocatedCashApplied = 0m,
+    decimal TotalDiscounts = 0m,
+    decimal DebitAdjustments = 0m,
+    decimal CreditAdjustments = 0m);
 
 public sealed record RecentFeePaymentResult(
     Guid PaymentId,

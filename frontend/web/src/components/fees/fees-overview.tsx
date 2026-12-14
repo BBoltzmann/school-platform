@@ -296,6 +296,12 @@ export function FeesOverviewWorkspace({
             totalCollected={overview.totalCollected}
             totalOutstanding={overview.totalOutstanding}
             unallocatedAmount={overview.creditBalance}
+            netPayable={overview.netPayable ?? 0}
+            settledCharges={overview.settledCharges ?? 0}
+            unallocatedCashApplied={overview.unallocatedCashApplied ?? 0}
+            totalDiscounts={overview.totalDiscounts ?? 0}
+            debitAdjustments={overview.debitAdjustments ?? 0}
+            creditAdjustments={overview.creditAdjustments ?? 0}
           />
 
           <div className="grid gap-6 xl:grid-cols-2">

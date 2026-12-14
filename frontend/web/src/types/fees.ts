@@ -112,4 +112,11 @@ export type FeesOverview = {
   recentPayments: RecentFeePayment[];
   /** Absent on older API deployments; absent means unavailable, not zero. */
   collectionsByFeeItem?: FeeItemCollection[];
+  /** Additive net-accounting breakdown; unavailable on pre-upgrade APIs. */
+  netPayable?: number;
+  settledCharges?: number;
+  unallocatedCashApplied?: number;
+  totalDiscounts?: number;
+  debitAdjustments?: number;
+  creditAdjustments?: number;
 };

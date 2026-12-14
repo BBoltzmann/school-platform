@@ -22,6 +22,12 @@ type FeeCollectionsPanelProps = {
   totalCollected: number;
   totalOutstanding: number;
   unallocatedAmount: number;
+  netPayable: number;
+  settledCharges: number;
+  unallocatedCashApplied: number;
+  totalDiscounts: number;
+  debitAdjustments: number;
+  creditAdjustments: number;
 };
 
 /**
@@ -36,6 +42,12 @@ export function FeeCollectionsPanel({
   totalCollected,
   totalOutstanding,
   unallocatedAmount,
+  netPayable,
+  settledCharges,
+  unallocatedCashApplied,
+  totalDiscounts,
+  debitAdjustments,
+  creditAdjustments,
 }: FeeCollectionsPanelProps) {
   const totalCollectedSum = collections.reduce(
     (sum, item) => sum + item.totalCollected,
@@ -60,6 +72,14 @@ export function FeeCollectionsPanel({
       ? [{ label: "Unallocated", value: unallocatedAmount }]
       : []),
   ];
+
+  const accountReconciliationSlices = [
+    { label: "Allocated payments settling net charges", value: settledCharges, color: "#15803d" },
+    { label: "Positive outstanding receivables", value: totalOutstanding, color: "#dc2626" },
+    { label: "Unallocated cash applied to own account", value: unallocatedCashApplied, color: "#d97706" },
+  ].filter(slice => slice.value > 0);
+  const chartSlicesTotal = accountReconciliationSlices.reduce((sum, slice) => sum + slice.value, 0);
+  const chartReconciles = Math.abs(chartSlicesTotal - netPayable) < 0.01;
 
   const chartGroups = collections.map(item => ({
     label: item.feeItemName,
@@ -192,6 +212,24 @@ export function FeeCollectionsPanel({
               />
             </div>
           </div>
+
+          <section className="mt-5 rounded-lg border border-muted p-4" aria-labelledby="net-payable-chart-title">
+            <div className="mb-4">
+              <h3 id="net-payable-chart-title" className="text-center text-sm font-semibold">Net Payable Reconciliation</h3>
+              <p className="mt-1 text-center text-xs text-muted-foreground">Mutually exclusive account-level components. Gross billed {formatCurrencyShared(totalBilled)} · discounts {formatCurrencyShared(totalDiscounts)} · debit adjustments {formatCurrencyShared(debitAdjustments)} · credit adjustments {formatCurrencyShared(creditAdjustments)}.</p>
+            </div>
+            {!chartReconciles ? (
+              <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-center text-sm text-amber-900">Reconciliation chart unavailable: net payable does not equal its disclosed components ({formatCurrencyShared(netPayable)} versus {formatCurrencyShared(chartSlicesTotal)}). No chart values were adjusted.</p>
+            ) : (
+              <div className="grid items-center gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                <DonutChart title="Net payable reconciliation" description={`Net payable of ${formatCurrencyShared(netPayable)} is reconciled from allocated payments settling charges, positive outstanding receivables, and unallocated cash applied to the same student's own account. Student credits are excluded from settled charges and do not offset other students' debts.`} slices={accountReconciliationSlices} centerLabel="Net payable" centerValue={formatCurrencyShared(netPayable)} />
+                <ul className="space-y-2" aria-label="Net payable reconciliation legend">
+                  {accountReconciliationSlices.map(slice => <li key={slice.label} className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-2 text-sm"><span className="flex items-center gap-2"><span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: slice.color }} />{slice.label}</span><span className="whitespace-nowrap text-right tabular-nums">{formatCurrencyShared(slice.value)} <span className="text-muted-foreground">{formatPercentShared(netPayable > 0 ? slice.value / netPayable * 100 : 0)}</span></span></li>)}
+                  <li className="border-t pt-2 text-xs text-muted-foreground">Cash received {formatCurrencyShared(totalCashReceived)} · unallocated balance/credit {formatCurrencyShared(unallocatedAmount)} (not counted as settled charges).</li>
+                </ul>
+              </div>
+            )}
+          </section>
 
           {/* Readable table with exact amounts */}
           <div className="mt-5 overflow-x-auto rounded-lg border">

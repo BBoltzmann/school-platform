@@ -45,6 +45,26 @@ test("collections panel carries accessible charts and an exact-amounts table", (
   assert.match(panel, /<GroupedBarChart/);
 });
 
+test("net-payable doughnut uses reconciled API components and never hides a discrepancy", () => {
+  const panel = read("components/fees/fees-collections-panel.tsx");
+  const overview = read("components/fees/fees-overview.tsx");
+  const backend = fs.readFileSync(new URL("../../../backend/src/SchoolPlatform.Infrastructure/Fees/FeesService.cs", import.meta.url), "utf8");
+  assert.match(overview, /netPayable=\{overview\.netPayable \?\? 0\}/);
+  assert.match(panel, /Net Payable Reconciliation/);
+  assert.match(panel, /Allocated payments settling net charges/);
+  assert.match(panel, /Positive outstanding receivables/);
+  assert.match(panel, /Unallocated cash applied to own account/);
+  assert.match(panel, /chartReconciles/);
+  assert.match(panel, /No chart values were adjusted/);
+  assert.match(panel, /Student credits are excluded from settled charges/);
+  assert.match(backend, /var netPayable = balancesByStudent\.Sum\(x => Math\.Max\(x\.NetCharges, 0m\)\)/);
+  assert.match(backend, /Math\.Min\(Math\.Max\(x\.NetCharges, 0m\), Math\.Max\(x\.Paid, 0m\)\)/);
+  assert.match(backend, /var unallocatedCashApplied = balancesByStudent\.Sum/);
+  assert.match(backend, /totalDiscounts/);
+  assert.match(backend, /debitAdjustments/);
+  assert.match(backend, /creditAdjustments/);
+});
+
 test("donut chart is an SVG with an accessible name and a readable legend", () => {
   const chart = read("components/fees/charts/donut-chart.tsx");
   assert.match(chart, /<svg/);
