@@ -15,7 +15,7 @@ public sealed record ParallelSubjectGroupResult(
     string? DisplayName,
     bool IsActive,
     int SharedPeriodsPerWeek,
-    IReadOnlyCollection<ParallelSubjectGroupMemberResult> Members);
+    IReadOnlyCollection<ParallelSubjectGroupMemberResult> Members, bool IsDraft = false, int AssignedStudents = 0, int UnresolvedStudents = 0);
 
 public sealed record SaveParallelSubjectGroupRequest(
     Guid AcademicSessionId,

@@ -58,6 +58,7 @@ export type AssessmentScoreSheet = {
   assessment: Assessment;
   configuredWeightTotal: number;
   students: AssessmentStudentScore[];
+  readiness?: AssessmentReadiness;
 };
 
 export type GradebookAssessment = {
@@ -94,3 +95,17 @@ export type AssessmentGradebook = {
   assessments: GradebookAssessment[];
   students: GradebookStudent[];
 };
+
+export type AssessmentReadiness = {
+  reasons: string[]; activeStudents: number; eligibleStudents: number; unresolvedStudents: number;
+  componentCount: number; configuredWeightTotal: number;
+};
+export type ChoiceStudent = { studentId: string; studentName: string; currentSubjectId: string | null;
+  suggestedSubjectId: string | null; state: string; evidence: { subjectId: string; subjectName: string; scoreCount: number }[] };
+export type ChoiceGroup = { groupId: string; name: string; classGroupId: string; className: string;
+  academicSessionId: string; sessionName: string; academicTermId: string; termName: string; isDraft: boolean;
+  assignedStudents: number; unresolvedStudents: number;
+  alternatives: { subjectId: string; subjectName: string }[]; students: ChoiceStudent[] };
+export type AssessmentReadinessReport = { academicTermId: string; academicSessionId: string; sessionName: string; termName: string;
+  assignments: { classGroupId: string; className: string; subjectId: string; subjectName: string; readiness: AssessmentReadiness }[];
+  groups: ChoiceGroup[] };

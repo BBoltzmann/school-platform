@@ -34,6 +34,14 @@ public sealed class AssessmentService : IAssessmentService
         _currentUser = currentUser;
     }
 
+    public async Task<AssessmentReadiness> GetReadinessAsync(Guid academicTermId, Guid classGroupId,
+        Guid subjectId, CancellationToken cancellationToken = default)
+    {
+        await EnsureAssessmentAccessAsync(academicTermId, classGroupId, subjectId, _tenantContext.TenantId, cancellationToken);
+        return await new AssessmentReadinessService(_database, _tenantContext, _currentUser)
+            .SubjectAsync(academicTermId, classGroupId, subjectId, cancellationToken);
+    }
+
     public async Task<IReadOnlyCollection<AssessmentResult>>
         GetAssessmentsAsync(
             Guid academicTermId,
@@ -328,7 +336,8 @@ public sealed class AssessmentService : IAssessmentService
         return new AssessmentScoreSheetResult(
             assessment,
             weightTotal,
-            rows);
+            rows,
+            await GetReadinessAsync(assessment.AcademicTermId, assessment.ClassGroupId, assessment.SubjectId, cancellationToken));
     }
 
     public async Task<AssessmentScoreSheetResult>
@@ -671,44 +680,19 @@ public sealed class AssessmentService : IAssessmentService
             CancellationToken cancellationToken,
             bool includePreviouslyScored = false)
     {
-        return await _database.StudentEnrollments
-            .AsNoTracking()
-            .Where(x =>
-                x.TenantId == tenantId &&
-                x.AcademicSessionId ==
-                    assessment.AcademicSessionId &&
-                x.ClassGroupId ==
-                    assessment.ClassGroupId &&
-                ((x.IsCurrent && x.IsActive && x.Student.IsActive) ||
-                 (includePreviouslyScored && _database.AcademicAssessmentScores.Any(score =>
-                    score.TenantId == tenantId &&
-                    score.StudentId == x.StudentId && !score.IsVoided &&
-                    score.AcademicAssessment.IsActive &&
-                    score.AcademicAssessment.AcademicTermId == assessment.AcademicTermId &&
-                    score.AcademicAssessment.ClassGroupId == assessment.ClassGroupId &&
-                    score.AcademicAssessment.SubjectId == assessment.SubjectId))))
-            // Legacy timetable groups only restrict enrolment once the group has choices.
-            // Previously scored rows remain visible in historical gradebook review.
-            .Where(x => !_database.ParallelSubjectGroupMembers.Any(m =>
-                    m.TenantId == tenantId && m.ClassSubject.SubjectId == assessment.SubjectId &&
-                    m.ClassSubject.ClassGroupId == assessment.ClassGroupId &&
-                    m.ParallelSubjectGroup.IsActive &&
-                    m.ParallelSubjectGroup.AcademicSessionId == assessment.AcademicSessionId &&
-                    m.ParallelSubjectGroup.ClassGroupId == assessment.ClassGroupId &&
-                    _database.StudentParallelSubjectChoices.Any(c =>
-                        c.TenantId == tenantId && c.ClassGroupId == assessment.ClassGroupId &&
-                        c.AcademicSessionId == assessment.AcademicSessionId &&
-                        c.ParallelSubjectGroupId == m.ParallelSubjectGroupId) &&
-                    !_database.StudentParallelSubjectChoices.Any(c =>
-                        c.TenantId == tenantId && c.ClassGroupId == assessment.ClassGroupId &&
-                        c.AcademicSessionId == assessment.AcademicSessionId &&
-                        c.ParallelSubjectGroupId == m.ParallelSubjectGroupId &&
-                        c.StudentId == x.StudentId && c.SubjectId == assessment.SubjectId)) ||
-                (includePreviouslyScored && _database.AcademicAssessmentScores.Any(sc =>
-                    sc.TenantId == tenantId && sc.StudentId == x.StudentId && !sc.IsVoided &&
-                    sc.AcademicAssessment.SubjectId == assessment.SubjectId &&
-                    sc.AcademicAssessment.ClassGroupId == assessment.ClassGroupId &&
-                    sc.AcademicAssessment.AcademicTermId == assessment.AcademicTermId)))
+        var eligibleIds = AssessmentEligibility.Eligible(_database, tenantId, assessment.AcademicSessionId,
+            assessment.AcademicTermId, assessment.ClassGroupId, assessment.SubjectId).Select(e => e.StudentId);
+        return await _database.StudentEnrollments.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AcademicSessionId == assessment.AcademicSessionId &&
+                x.ClassGroupId == assessment.ClassGroupId &&
+                (eligibleIds.Contains(x.StudentId) || (includePreviouslyScored &&
+                    _database.AcademicAssessmentScores.Any(sc => sc.TenantId == tenantId &&
+                        sc.StudentId == x.StudentId && !sc.IsVoided && sc.AcademicAssessment.IsActive &&
+                        sc.AcademicAssessment.TenantId == tenantId &&
+                        sc.AcademicAssessment.AcademicSessionId == assessment.AcademicSessionId &&
+                        sc.AcademicAssessment.AcademicTermId == assessment.AcademicTermId &&
+                        sc.AcademicAssessment.ClassGroupId == assessment.ClassGroupId &&
+                        sc.AcademicAssessment.SubjectId == assessment.SubjectId))))
             .OrderBy(x =>
                 x.Student.LastName)
             .ThenBy(x =>
@@ -725,6 +709,7 @@ public sealed class AssessmentService : IAssessmentService
                       x.Student.MiddleName +
                       " " +
                       x.Student.LastName))
+            .Distinct()
             .ToListAsync(
                 cancellationToken);
     }

@@ -2,6 +2,7 @@ namespace SchoolPlatform.Application.Assessments;
 
 public interface IAssessmentService
 {
+    Task<AssessmentReadiness> GetReadinessAsync(Guid academicTermId, Guid classGroupId, Guid subjectId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<AssessmentResult>> GetAssessmentsAsync(
         Guid academicTermId,
         Guid classGroupId,

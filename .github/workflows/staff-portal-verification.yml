@@ -1,6 +1,8 @@
 name: Staff portal verification
 
 on:
+  pull_request:
+    branches: [master]
   push:
     branches:
       - arena/3f0adfdc-school-platform
@@ -258,7 +260,7 @@ jobs:
           set +e
           # Staff-owned specs only: the finance spec belongs to finance-verification.yml.
           # The admin suite rotates the shared fixture password. Run it last.
-          (npx playwright test staff-portal.spec.ts && npx playwright test staff-admin-flows.spec.ts) 2>&1 | tee /tmp/e2e-playwright.log
+          (npx playwright test staff-portal.spec.ts && npx playwright test assessment-eligibility.spec.ts && npx playwright test staff-admin-flows.spec.ts) 2>&1 | tee /tmp/e2e-playwright.log
           result=${PIPESTATUS[0]}
           tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"

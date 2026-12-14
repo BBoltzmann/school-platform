@@ -2,18 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ClassGroup, Subject } from "@/types/academics";
 
 type GroupMember = { classSubjectId: string; subjectId: string; subjectName: string; subjectCode?: string | null; periodsPerWeek: number; teacherName: string | null };
-type Group = { id: string; displayName: string | null; sharedPeriodsPerWeek: number; members: GroupMember[] };
+type Group = { isDraft: boolean; assignedStudents: number; unresolvedStudents: number; id: string; displayName: string | null; sharedPeriodsPerWeek: number; members: GroupMember[] };
 type PersistedSubject = { id: string; subjectId: string; subjectName: string; subjectCode: string };
 
 export function ClassSubjectActions({ classGroup, subjects, academicSessionId }: { classGroup: ClassGroup; subjects: Subject[]; academicSessionId: string }) {
   const router = useRouter();
+  const { tenantSlug } = useParams<{ tenantSlug: string }>();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [loadedSelection, setLoadedSelection] = useState<string[]>([]);
@@ -214,7 +215,7 @@ export function ClassSubjectActions({ classGroup, subjects, academicSessionId }:
     </Dialog>
     <Dialog open={groupOpen} onOpenChange={setGroupOpen}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Parallel Subject Groups</DialogTitle><DialogDescription>Use this when students take different subjects during the same timetable period.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Parallel Subject Groups</DialogTitle><DialogDescription>New groups remain drafts until all active students have confirmed choices. <a className="underline" href={`/app/${tenantSlug}/assessments/readiness`}>Review assessment readiness and student choices</a>.</DialogDescription></DialogHeader>
         <div className="space-y-3">
           <input className="w-full rounded-md border px-3 py-2 text-sm" placeholder="Display name (optional)" value={groupName} onChange={e => setGroupName(e.target.value)} />
           <div className="max-h-64 space-y-2 overflow-y-auto">{persistedSubjects.length === 0 ? <p className="text-sm text-muted-foreground">Save Subjects Offered before configuring a parallel group.</p> : persistedSubjects.map(subject => {
@@ -235,7 +236,7 @@ export function ClassSubjectActions({ classGroup, subjects, academicSessionId }:
         </div>
         <div className="border-t pt-3">
           <div className="flex items-center justify-between"><h4 className="font-semibold">Configured groups</h4><Button size="sm" variant="outline" onClick={resetGroups} disabled={resettingGroups || !academicSessionId}>{resettingGroups ? "Resetting…" : "Reset Parallel Groups"}</Button></div>
-          {groupLoading ? <p className="mt-2 text-sm text-muted-foreground">Loading configured groups…</p> : groupError ? <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700"><span>{groupError}</span><Button size="sm" variant="outline" onClick={() => void loadGroups()}>Retry</Button></div> : groups.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No parallel groups configured for this class and session.</p> : groups.map(group => <div key={group.id} className="mt-2 rounded-md border p-3 text-sm"><div className="font-medium">{group.displayName || group.members.map(x => x.subjectName).join(" / ")}</div><div className="text-muted-foreground">{group.sharedPeriodsPerWeek} shared periods/week · {group.members.map(x => `${x.subjectName} (${x.periodsPerWeek}/week) — ${x.teacherName || "Teacher not assigned"}`).join("; ")}</div><div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => beginGroup(group)}>Edit</Button><Button size="sm" variant="outline" onClick={() => removeGroup(group.id)}>Delete</Button></div></div>)}
+          {groupLoading ? <p className="mt-2 text-sm text-muted-foreground">Loading configured groups…</p> : groupError ? <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700"><span>{groupError}</span><Button size="sm" variant="outline" onClick={() => void loadGroups()}>Retry</Button></div> : groups.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">No parallel groups configured for this class and session.</p> : groups.map(group => <div key={group.id} className="mt-2 rounded-md border p-3 text-sm"><div className="font-medium">{group.displayName || group.members.map(x => x.subjectName).join(" / ")}</div><p>{group.isDraft ? "Draft · " : ""}{group.assignedStudents} assigned · {group.unresolvedStudents} unresolved</p><div className="text-muted-foreground">{group.sharedPeriodsPerWeek} shared periods/week · {group.members.map(x => `${x.subjectName} (${x.periodsPerWeek}/week) — ${x.teacherName || "Teacher not assigned"}`).join("; ")}</div><div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => beginGroup(group)}>Edit</Button><Button size="sm" variant="outline" onClick={() => removeGroup(group.id)}>Delete</Button></div></div>)}
         </div>
       </DialogContent>
     </Dialog>

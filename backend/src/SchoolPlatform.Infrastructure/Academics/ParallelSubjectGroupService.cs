@@ -14,11 +14,18 @@ public sealed class ParallelSubjectGroupService(
     {
         var tenantId = tenantContext.TenantId;
         await EnsureClassAndSessionAsync(classGroupId, academicSessionId, cancellationToken);
-        var groups = await database.ParallelSubjectGroups.AsNoTracking().Include(x => x.Members).ThenInclude(x => x.ClassSubject).ThenInclude(x => x.Subject).Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.AcademicSessionId == academicSessionId && x.IsActive).ToListAsync(cancellationToken);
+        var groups = await database.ParallelSubjectGroups.AsNoTracking().Include(x => x.Members).ThenInclude(x => x.ClassSubject).ThenInclude(x => x.Subject).Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.AcademicSessionId == academicSessionId && (x.IsActive || x.IsDraft)).ToListAsync(cancellationToken);
         var subjectIds = groups.SelectMany(x => x.Members).Select(x => x.ClassSubject.SubjectId).Distinct().ToArray();
         var requirements = await database.ClassSubjectRequirements.AsNoTracking().Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.AcademicSessionId == academicSessionId && x.IsActive && subjectIds.Contains(x.SubjectId)).ToDictionaryAsync(x => x.SubjectId, cancellationToken);
         var assignments = await database.TeachingAssignments.AsNoTracking().Include(x => x.StaffMember).Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.AcademicSessionId == academicSessionId && x.IsActive && subjectIds.Contains(x.SubjectId)).ToListAsync(cancellationToken);
-        return groups.Select(x => new ParallelSubjectGroupResult(x.Id, x.AcademicSessionId, x.ClassGroupId, x.DisplayName, x.IsActive, x.Members.Select(m => requirements.GetValueOrDefault(m.ClassSubject.SubjectId)?.PeriodsPerWeek ?? 0).FirstOrDefault(), x.Members.Select(m => { var assignment = assignments.FirstOrDefault(a => a.SubjectId == m.ClassSubject.SubjectId); var staff = assignment?.StaffMember; var name = staff is null ? null : string.Join(" ", new[] { staff.FirstName, staff.MiddleName, staff.LastName }.Where(v => !string.IsNullOrWhiteSpace(v))); return new ParallelSubjectGroupMemberResult(m.ClassSubjectId, m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name, m.ClassSubject.Subject.Code, requirements.GetValueOrDefault(m.ClassSubject.SubjectId)?.PeriodsPerWeek ?? 0, name); }).ToArray())).ToArray();
+        var pupilIds = await database.StudentEnrollments.AsNoTracking().Where(e => e.TenantId == tenantId &&
+            e.AcademicSessionId == academicSessionId && e.ClassGroupId == classGroupId && e.IsActive && e.IsCurrent && e.Student.IsActive)
+            .Select(e => e.StudentId).Distinct().ToListAsync(cancellationToken);
+        var choices = await database.StudentParallelSubjectChoices.AsNoTracking().Where(c => c.TenantId == tenantId &&
+            c.AcademicSessionId == academicSessionId && c.ClassGroupId == classGroupId && pupilIds.Contains(c.StudentId)).ToListAsync(cancellationToken);
+        int Assigned(ParallelSubjectGroup group) => choices.Where(c => c.ParallelSubjectGroupId == group.Id &&
+            group.Members.Any(m => m.ClassSubject.SubjectId == c.SubjectId)).Select(c => c.StudentId).Distinct().Count();
+        return groups.Select(x => new ParallelSubjectGroupResult(x.Id, x.AcademicSessionId, x.ClassGroupId, x.DisplayName, x.IsActive, x.Members.Select(m => requirements.GetValueOrDefault(m.ClassSubject.SubjectId)?.PeriodsPerWeek ?? 0).FirstOrDefault(), x.Members.Select(m => { var assignment = assignments.FirstOrDefault(a => a.SubjectId == m.ClassSubject.SubjectId); var staff = assignment?.StaffMember; var name = staff is null ? null : string.Join(" ", new[] { staff.FirstName, staff.MiddleName, staff.LastName }.Where(v => !string.IsNullOrWhiteSpace(v))); return new ParallelSubjectGroupMemberResult(m.ClassSubjectId, m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name, m.ClassSubject.Subject.Code, requirements.GetValueOrDefault(m.ClassSubject.SubjectId)?.PeriodsPerWeek ?? 0, name); }).ToArray(), x.IsDraft, Assigned(x), pupilIds.Count - Assigned(x))).ToArray();
     }
 
     public async Task<ParallelSubjectGroupResult> CreateAsync(Guid classGroupId, SaveParallelSubjectGroupRequest request, CancellationToken cancellationToken = default)
@@ -27,6 +34,7 @@ public sealed class ParallelSubjectGroupService(
         await EnsureClassAndSessionAsync(classGroupId, request.AcademicSessionId, cancellationToken);
         var classSubjects = await ValidateMembersAsync(classGroupId, request, null, cancellationToken);
         var group = new ParallelSubjectGroup(tenantId, request.AcademicSessionId, classGroupId, request.DisplayName);
+        group.MakeDraft(); // Choices must be reviewed before this affects scheduling.
         database.ParallelSubjectGroups.Add(group);
         foreach (var classSubject in classSubjects) group.Members.Add(new ParallelSubjectGroupMember(tenantId, group.Id, classSubject.Id));
         await database.SaveChangesAsync(cancellationToken);
@@ -36,9 +44,13 @@ public sealed class ParallelSubjectGroupService(
     public async Task<ParallelSubjectGroupResult> UpdateAsync(Guid classGroupId, Guid groupId, SaveParallelSubjectGroupRequest request, CancellationToken cancellationToken = default)
     {
         var tenantId = tenantContext.TenantId;
-        var group = await database.ParallelSubjectGroups.Include(x => x.Members).SingleOrDefaultAsync(x => x.Id == groupId && x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.IsActive, cancellationToken) ?? throw new InvalidOperationException("Parallel subject group was not found.");
+        var group = await database.ParallelSubjectGroups.Include(x => x.Members).SingleOrDefaultAsync(x => x.Id == groupId && x.TenantId == tenantId && x.ClassGroupId == classGroupId && (x.IsActive || x.IsDraft), cancellationToken) ?? throw new InvalidOperationException("Parallel subject group was not found.");
         if (group.AcademicSessionId != request.AcademicSessionId) throw new InvalidOperationException("The academic session cannot be changed for this group.");
         var classSubjects = await ValidateMembersAsync(classGroupId, request, groupId, cancellationToken);
+        var oldSubjectIds = await database.ParallelSubjectGroupMembers.Where(m => m.ParallelSubjectGroupId == group.Id && m.TenantId == tenantId)
+            .Select(m => m.ClassSubject.SubjectId).ToListAsync(cancellationToken);
+        if (!oldSubjectIds.Order().SequenceEqual(classSubjects.Select(cs => cs.SubjectId).Order()))
+            group.MakeDraft(); // Membership changes require another explicit readiness review.
         group.UpdateDisplayName(request.DisplayName);
         database.ParallelSubjectGroupMembers.RemoveRange(group.Members);
         foreach (var classSubject in classSubjects) database.ParallelSubjectGroupMembers.Add(new ParallelSubjectGroupMember(tenantId, group.Id, classSubject.Id));
@@ -50,7 +62,7 @@ public sealed class ParallelSubjectGroupService(
     {
         var group = await database.ParallelSubjectGroups
             .Include(x => x.Members)
-            .SingleOrDefaultAsync(x => x.Id == groupId && x.TenantId == tenantContext.TenantId && x.ClassGroupId == classGroupId && x.IsActive, cancellationToken)
+            .SingleOrDefaultAsync(x => x.Id == groupId && x.TenantId == tenantContext.TenantId && x.ClassGroupId == classGroupId && (x.IsActive || x.IsDraft), cancellationToken)
             ?? throw new InvalidOperationException("Parallel subject group was not found.");
         if (await database.GeneratedTimetableEntries.AnyAsync(x => x.TenantId == tenantContext.TenantId && x.ParallelSubjectGroupId == groupId, cancellationToken))
         {
@@ -72,7 +84,7 @@ public sealed class ParallelSubjectGroupService(
                 x.TenantId == tenantId &&
                 x.ClassGroupId == classGroupId &&
                 x.AcademicSessionId == academicSessionId &&
-                x.IsActive)
+                (x.IsActive || x.IsDraft))
             .ToListAsync(cancellationToken);
 
         if (groups.Count == 0)
@@ -126,7 +138,7 @@ public sealed class ParallelSubjectGroupService(
             .ThenInclude(x => x.Members)
             .ThenInclude(x => x.ClassSubject)
             .ThenInclude(x => x.Subject)
-            .Where(x => x.TenantId == tenantId && x.ParallelSubjectGroup.ClassGroupId == classGroupId && x.ParallelSubjectGroup.AcademicSessionId == request.AcademicSessionId && x.ParallelSubjectGroup.IsActive && (!currentGroupId.HasValue || x.ParallelSubjectGroupId != currentGroupId.Value) && ids.Contains(x.ClassSubjectId))
+            .Where(x => x.TenantId == tenantId && x.ParallelSubjectGroup.ClassGroupId == classGroupId && x.ParallelSubjectGroup.AcademicSessionId == request.AcademicSessionId && (x.ParallelSubjectGroup.IsActive || x.ParallelSubjectGroup.IsDraft) && (!currentGroupId.HasValue || x.ParallelSubjectGroupId != currentGroupId.Value) && ids.Contains(x.ClassSubjectId))
             .ToListAsync(cancellationToken);
         if (conflicts.Count > 0)
         {

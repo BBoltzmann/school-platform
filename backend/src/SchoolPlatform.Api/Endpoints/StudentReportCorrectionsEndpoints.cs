@@ -10,7 +10,8 @@ namespace SchoolPlatform.Api.Endpoints;
 public static class StudentReportCorrectionsEndpoints
 {
     public sealed record ChooseParallelSubjectRequest(Guid AcademicSessionId, Guid ClassGroupId,
-        Guid ParallelSubjectGroupId, Guid SubjectId);
+        Guid ParallelSubjectGroupId, Guid SubjectId, Guid? AcademicTermId = null, bool Confirmed = false,
+        bool ConfirmConflictingScores = false, Guid? ExpectedSubjectId = null);
     public sealed record CorrectScoreRequest(string Reason);
 
     public static void MapStudentReportCorrectionsEndpoints(WebApplication app)
@@ -22,34 +23,19 @@ public static class StudentReportCorrectionsEndpoints
         {
             if (!user.HasPermission("students.update") && !user.HasPermission("academics.configure"))
                 return Results.Forbid();
-            var tid = tenant.TenantId;
-            var enrolled = await db.StudentEnrollments.AsNoTracking().AnyAsync(x =>
-                x.TenantId == tid && x.StudentId == studentId && x.IsCurrent && x.IsActive &&
-                x.AcademicSessionId == request.AcademicSessionId && x.ClassGroupId == request.ClassGroupId, ct);
-            if (!enrolled) return Results.BadRequest(new { error = "Student must currently belong to this class and session." });
-            var allowed = await db.ParallelSubjectGroupMembers.AsNoTracking().AnyAsync(m =>
-                m.TenantId == tid && m.ParallelSubjectGroupId == request.ParallelSubjectGroupId &&
-                m.ParallelSubjectGroup.TenantId == tid && m.ParallelSubjectGroup.IsActive &&
-                m.ParallelSubjectGroup.AcademicSessionId == request.AcademicSessionId &&
-                m.ParallelSubjectGroup.ClassGroupId == request.ClassGroupId &&
-                m.ClassSubject.IsActive && m.ClassSubject.SubjectId == request.SubjectId &&
-                m.ClassSubject.ClassGroupId == request.ClassGroupId, ct);
-            if (!allowed) return Results.BadRequest(new { error = "Subject is not an active member of this class's parallel group." });
-            var choice = await db.StudentParallelSubjectChoices.SingleOrDefaultAsync(x =>
-                x.TenantId == tid && x.StudentId == studentId &&
-                x.AcademicSessionId == request.AcademicSessionId && x.ClassGroupId == request.ClassGroupId &&
-                x.ParallelSubjectGroupId == request.ParallelSubjectGroupId, ct);
-            Guid? previous = choice?.SubjectId;
-            if (choice is null) db.StudentParallelSubjectChoices.Add(new StudentParallelSubjectChoice(
-                tid, studentId, request.AcademicSessionId, request.ClassGroupId,
-                request.ParallelSubjectGroupId, request.SubjectId));
-            else choice.Select(request.SubjectId);
-            db.AuditLogs.Add(new AuditLog(tid, user.UserId, "StudentParallelSubjectChoiceUpdated",
-                "Student", studentId,
-                JsonSerializer.Serialize(new { subjectId = previous, request.ParallelSubjectGroupId }),
-                JsonSerializer.Serialize(new { request.SubjectId, request.ParallelSubjectGroupId })));
-            await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            // Route all choice changes through the reviewed, transactional administrator workflow.
+            if (!request.AcademicTermId.HasValue) return Results.BadRequest(new { error = "Review this student's choices on Assessment readiness before saving." });
+            try
+            {
+                await new SchoolPlatform.Infrastructure.Assessments.AssessmentReadinessService(db, tenant, user)
+                    .ApplyAsync(new([new(request.ParallelSubjectGroupId, request.ClassGroupId, request.AcademicSessionId,
+                        request.AcademicTermId.Value, [new(studentId, request.SubjectId, request.Confirmed,
+                            request.ConfirmConflictingScores, request.ExpectedSubjectId)])]), ct);
+                return Results.NoContent();
+            }
+            catch (UnauthorizedAccessException) { return Results.Forbid(); }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Results.Conflict(new { error = "Choices changed. Reload before saving." }); }
         }).RequireAuthorization();
 
         app.MapPost("/api/students/{studentId:guid}/report-scores/{assessmentId:guid}/{action}", async (
