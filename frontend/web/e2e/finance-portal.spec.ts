@@ -332,7 +332,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(saveButton).toBeEnabled();
   await saveButton.click({ timeout: 10_000 });
 
-  await expect(page.getByRole("alert")).toContainText("Confirm updating Browser Discount to 20,000");
+  await expect(page.getByRole("alert").filter({ hasText: "Confirm updating Browser Discount to 20,000" })).toBeVisible();
   await page.getByRole("button", { name: "Confirm discount update" }).click();
   console.info(`[finance-e2e] update click returned; responses=${JSON.stringify(editResponses)}`);
   await expect(page.getByText("Discount definition updated. Previously applied amounts are unchanged.")).toBeVisible();
