@@ -60,17 +60,17 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await page.getByLabel("Maximum Score").fill("20");
   await page.getByLabel("Weight (%)").fill("20");
   await page.getByRole("button", { name: "Create Score Sheet" }).click();
-  await expect(page.getByText("Browser Persistence Test")).toBeVisible();
+  await expect(page.getByText("Browser Persistence Test", { exact: true }).first()).toBeVisible();
   const query = new URLSearchParams({ academicTermId: fixture.term, classGroupId: fixture.class1, subjectId: fixture.subject });
   const gradebook = `/api/assessments/gradebook?${query}`;
   const ordinary = await (await page.request.get(gradebook)).json();
   expect(ordinary.students).toHaveLength(2);
   const exam = ordinary.assessments[0];
   expect(exam.type).toBe("Exam");
-  const sheet = `/api/assessments/${exam.id}/scores`;
+  const sheet = `/api/assessments/${exam.assessmentId}/scores`;
   // Transition the very same ordinary offering to a legacy timetable group.
   const group = randomUUID();
-  console.info("Exam trace", query.toString(), exam.id, group, ordinary.students.map((s: { studentId: string }) => s.studentId));
+  console.info("Exam trace", query.toString(), exam.assessmentId, group, ordinary.students.map((s: { studentId: string }) => s.studentId));
   console.info(execFileSync("psql", ["-h", "127.0.0.1", "-U", "e2e_user", "-d", "school_e2e", "-v", "ON_ERROR_STOP=1"], {
     env: { ...process.env, PGPASSWORD: "e2e_disposable_only" }, encoding: "utf8",
     input: `BEGIN;
@@ -84,13 +84,15 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
       COMMIT;`,
   }));
   await page.reload();
+  await page.getByRole("button", { name: "Enter Scores" }).click();
   await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(2);
   const score = page.locator("input[id^='mobile-score-']").first();
   await score.fill("17");
   await page.getByRole("button", { name: "Save Scores" }).first().click();
   await expect(page.getByText("Scores saved.")).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Browser Persistence Test")).toBeVisible();
+  await page.getByRole("button", { name: "Enter Scores" }).click();
+  await expect(page.getByText("Browser Persistence Test", { exact: true }).first()).toBeVisible();
   await expect(page.locator("input[id^='mobile-score-']").first()).toHaveValue("17");
 
   const admin = await browser.newPage();
@@ -110,6 +112,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   }
   await admin.close();
   await page.reload();
+  await page.getByRole("button", { name: "Enter Scores" }).click();
   await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(1);
   await expect(page.locator("input[id^='mobile-score-']")).toHaveValue("17");
 
