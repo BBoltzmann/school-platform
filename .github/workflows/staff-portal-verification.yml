@@ -1,6 +1,8 @@
 name: Staff portal verification
 
 on:
+  pull_request:
+    branches: [master]
   push:
     branches:
       - arena/3f0adfdc-school-platform
