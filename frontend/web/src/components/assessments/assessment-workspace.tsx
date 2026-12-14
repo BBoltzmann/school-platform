@@ -28,6 +28,8 @@ import type {
   AssessmentSetup,
 } from "@/types/assessments";
 
+const EMPTY_ROSTER_HELP = "No eligible students. Ask an administrator to check active class enrolments for this session. For parallel subjects, go to Students → student profile → Report Card → Individual parallel-subject selections. Choose the verified subject and click Confirm selection.";
+
 const ASSESSMENT_TYPES = [
   "Test",
   "Assignment",
@@ -1223,7 +1225,7 @@ export function AssessmentWorkspace({
           </div>
 
           {!scoreSheet.students.length && (
-            <p role="status" className="p-5">No eligible students. Ask an administrator to check active class enrolments for this session. For parallel subjects, open Students → student → Reports → Individual parallel-subject selections and confirm the verified subject.</p>
+            <p role="status" className="p-5">{EMPTY_ROSTER_HELP}</p>
           )}
           {/* On phones, entering one score per student is easier than scrolling a wide table. */}
           <div className="divide-y md:hidden">
@@ -1470,7 +1472,7 @@ function GradebookPanel({
         <p className="p-5 text-sm">Historical rows retain previous scores but do not count towards pending entry. Check enrolment and parallel-subject selections before making changes.</p>
       )}
       {!gradebook.students.length && (
-        <p role="status" className="p-5">No eligible students. Ask an administrator to check active class enrolments for this session. For parallel subjects, open Students → student → Reports → Individual parallel-subject selections and confirm the verified subject.</p>
+        <p role="status" className="p-5">{EMPTY_ROSTER_HELP}</p>
       )}
       <p className="px-5 pt-3 text-xs text-muted-foreground md:hidden">Review each student’s scores below without horizontal scrolling.</p>
       {/* On phones the entire gradebook must be readable without sideways scrolling. */}

@@ -148,6 +148,9 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
       expect.objectContaining({ assessmentId: exam.assessmentId, rawScore: 17 }),
     ]));
   }
+  expect((await page.request.put(sheet, { data: {
+    scores: [{ studentId: prior.studentId, rawScore: 8 }],
+  } })).status()).toBe(400);
   await admin.close();
   await page.reload();
   await page.getByTestId(examCard).getByRole("button", { name: "Enter Scores" }).click();
