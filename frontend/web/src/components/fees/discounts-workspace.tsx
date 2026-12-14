@@ -196,7 +196,7 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
             classGroupId: audience === "Class" ? classId : null,
             studentIds,
             amountOverride,
-            idempotencyKey: `${definitionId}:${setup.currentSession?.id ?? "session-missing"}:${termId || "session-wide"}:${audience}:${levelId}:${classId}:${structureId}:${selectedStudentId}:${amountOverride ?? "default"}`
+            idempotencyKey: `${definitionId}:${setup.currentSession?.id ?? "session-missing"}:${termId || "session-wide"}:${audience}:${levelId}:${classId}:${structureId}:${selectedStudentId}:${amountOverride ?? "default"}:${crypto.randomUUID()}`
         };
     }
 

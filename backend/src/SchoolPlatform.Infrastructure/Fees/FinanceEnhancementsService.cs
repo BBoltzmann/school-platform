@@ -46,7 +46,22 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
         var definition = await DefinitionAsync(request.DiscountDefinitionId, ct);
         var ids = await ResolveStudentsAsync(request, ct);
         var amount = request.AmountOverride ?? definition.DefaultAmount;
-        if (amount <= 0) throw new InvalidOperationException("Discount amount must be positive.");
+        if (amount <= 0 || decimal.Round(amount, 2) != amount) throw new InvalidOperationException("Discount amount must be positive and no more than two decimal places.");
+        var chargeTotals = await db.StudentFeeCharges.AsNoTracking()
+            .Where(x => x.TenantId == TenantId && ids.Contains(x.StudentId) && x.AcademicSessionId == request.AcademicSessionId &&
+                        (request.AcademicTermId == null || x.AcademicTermId == request.AcademicTermId) && x.IsActive)
+            .GroupBy(x => x.StudentId).Select(group => new { StudentId = group.Key, Total = group.Sum(charge => charge.Amount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.Total, ct);
+        var existingDiscounts = await db.StudentDiscountAssignments.AsNoTracking()
+            .Where(x => x.TenantId == TenantId && ids.Contains(x.StudentId) && x.AcademicSessionId == request.AcademicSessionId &&
+                        (request.AcademicTermId == null || x.AcademicTermId == null || x.AcademicTermId == request.AcademicTermId) && x.Status == FinanceRecordStatus.Active)
+            .GroupBy(x => x.StudentId).Select(group => new { StudentId = group.Key, Total = group.Sum(item => item.AppliedAmount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.Total, ct);
+        foreach (var studentId in ids)
+        {
+            var available = chargeTotals.GetValueOrDefault(studentId) - existingDiscounts.GetValueOrDefault(studentId);
+            if (available < amount) throw new InvalidOperationException("Discount exceeds the student's remaining charge balance after existing discounts.");
+        }
         return new(ids.Count, amount, ids.Count * amount, ids);
     }
 
@@ -54,9 +69,15 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
     {
         var preview = await PreviewDiscountAsync(request, ct);
         var definition = await DefinitionAsync(request.DiscountDefinitionId, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!string.IsNullOrWhiteSpace(request.IdempotencyKey) && await db.DiscountApplications.AnyAsync(x => x.TenantId == TenantId && x.IdempotencyKey == request.IdempotencyKey, ct))
             return preview;
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var hasActiveDuplicate = await db.StudentDiscountAssignments.AnyAsync(x =>
+            x.TenantId == TenantId && x.DiscountDefinitionId == definition.Id &&
+            x.AcademicSessionId == request.AcademicSessionId &&
+            (x.AcademicTermId == request.AcademicTermId || x.AcademicTermId == null || request.AcademicTermId == null) &&
+            preview.StudentIds.Contains(x.StudentId) && x.Status == FinanceRecordStatus.Active, ct);
+        if (hasActiveDuplicate) throw new InvalidOperationException("This discount is already active for one or more selected students in the selected session and term.");
         var application = new DiscountApplication(TenantId, definition.Id, request.AcademicSessionId, request.AcademicTermId, ParseAudience(request.AudienceType), request.AcademicLevelId, request.ClassGroupId, request.AmountOverride, request.IdempotencyKey, user.UserId);
         db.DiscountApplications.Add(application);
         await db.SaveChangesAsync(ct);
@@ -84,10 +105,13 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
         if (request.Amount <= 0m || decimal.Round(request.Amount, 2) != request.Amount)
             throw new InvalidOperationException("Discount amount must be positive and no more than two decimal places.");
         if (string.IsNullOrWhiteSpace(request.Reason)) throw new InvalidOperationException("A reason is required for discount changes.");
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var assignment = await db.StudentDiscountAssignments.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.Id == assignmentId && x.Status == FinanceRecordStatus.Active, ct)
             ?? throw new InvalidOperationException("Active student discount was not found.");
         var application = await db.DiscountApplications.SingleAsync(x => x.TenantId == TenantId && x.Id == assignment.DiscountApplicationId, ct);
+        var chargeTotal = await db.StudentFeeCharges.AsNoTracking().Where(x => x.TenantId == TenantId && x.StudentId == assignment.StudentId && x.AcademicSessionId == assignment.AcademicSessionId && (assignment.AcademicTermId == null || x.AcademicTermId == assignment.AcademicTermId) && x.IsActive).SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+        var otherDiscounts = await db.StudentDiscountAssignments.AsNoTracking().Where(x => x.TenantId == TenantId && x.StudentId == assignment.StudentId && x.Id != assignment.Id && x.AcademicSessionId == assignment.AcademicSessionId && (assignment.AcademicTermId == null || x.AcademicTermId == null || x.AcademicTermId == assignment.AcademicTermId) && x.Status == FinanceRecordStatus.Active).SumAsync(x => (decimal?)x.AppliedAmount, ct) ?? 0m;
+        if (request.Amount + otherDiscounts > chargeTotal) throw new InvalidOperationException("Updated discount exceeds this student's charges after other active discounts.");
         var previousAmount = assignment.AppliedAmount;
         assignment.Reverse();
         var replacement = new DiscountApplication(TenantId, assignment.DiscountDefinitionId, assignment.AcademicSessionId, assignment.AcademicTermId, DiscountAudienceType.SelectedStudents, null, null, request.Amount, null, user.UserId);
@@ -102,7 +126,7 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
     public async Task ReverseStudentDiscountAsync(Guid assignmentId, string reason, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required to reverse a student discount.");
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var assignment = await db.StudentDiscountAssignments.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.Id == assignmentId && x.Status == FinanceRecordStatus.Active, ct)
             ?? throw new InvalidOperationException("Active student discount was not found.");
         assignment.Reverse();
