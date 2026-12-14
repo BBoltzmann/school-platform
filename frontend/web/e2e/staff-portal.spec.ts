@@ -70,7 +70,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   const sheet = `/api/assessments/${exam.assessmentId}/scores`;
   // Transition the very same ordinary offering to a legacy timetable group.
   const group = randomUUID();
-  console.info("Exam trace", query.toString(), exam.assessmentId, group, ordinary.students.map((s: { studentId: string }) => s.studentId));
+  console.info("Exam trace", fixture.session, query.toString(), exam.assessmentId, group, ordinary.students.map((s: { studentId: string }) => s.studentId).join(","));
   console.info(execFileSync("psql", ["-h", "127.0.0.1", "-U", "e2e_user", "-d", "school_e2e", "-v", "ON_ERROR_STOP=1"], {
     env: { ...process.env, PGPASSWORD: "e2e_disposable_only" }, encoding: "utf8",
     input: `BEGIN;
@@ -124,14 +124,14 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
 
   for (const section of ["dashboard", "students"]) {
     await page.goto(`/app/${fixture.tenant}/teacher/${section}`);
-    await expect(page.getByRole("heading", { name: "My Students" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "My Students", level: 2 })).toBeVisible();
     await expect(page.getByText("E2E-J1", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("E2E-J2", { exact: true }).first()).toBeVisible();
     await expect(page.locator("select").first()).toBeVisible();
   }
   await page.goto(`/app/${fixture.tenant}/teacher/timetable`);
-  await expect(page.getByRole("heading", { name: "My Timetable" })).toBeVisible();
-  const timetableGroups = page.locator("section").filter({ has: page.getByRole("heading", { name: "My Timetable" }) }).locator("h3");
+  await expect(page.getByRole("heading", { name: "My Timetable", level: 2 })).toBeVisible();
+  const timetableGroups = page.locator("section").filter({ has: page.getByRole("heading", { name: "My Timetable", level: 2 }) }).locator("h3");
   await expect(timetableGroups).toHaveCount(2);
   await expect(timetableGroups.nth(0)).toHaveText("JSS 1");
   await expect(timetableGroups.nth(1)).toHaveText("JSS 2");
@@ -141,6 +141,8 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   const denied = await browser.newContext();
   const deniedPage = await denied.newPage();
   await signIn(deniedPage, fixture.ineligible);
+  expect((await deniedPage.request.get(sheet)).status()).toBe(403);
+  expect((await deniedPage.request.get(gradebook)).status()).toBe(403);
   await deniedPage.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`);
   await expect(deniedPage.getByText(/requested class and subject are not available/i)).toBeVisible();
   await deniedPage.goto(`/app/${fixture.tenant}/teacher`);
