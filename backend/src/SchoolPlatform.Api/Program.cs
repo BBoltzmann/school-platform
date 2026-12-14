@@ -13,6 +13,7 @@ using Microsoft.IdentityModel.Tokens;
 using SchoolPlatform.Api.Security;
 using SchoolPlatform.Application.Academics;
 using SchoolPlatform.Application.Authentication;
+using SchoolPlatform.Application.Profile;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Application.Platform;
 using SchoolPlatform.Application.Fees;
@@ -217,6 +218,7 @@ builder.Services.AddSingleton<AuthAccountLimiter>();
 builder.Services.AddSingleton<ITemporaryPasswordResetAccess, TemporaryPasswordResetAccess>();
 builder.Services.AddSingleton<IOneTimeCodeProtection, OneTimeCodeProtection>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<ISelfProfileService, SchoolPlatform.Infrastructure.Profile.SelfProfileService>();
 builder.Services.AddScoped<IPasswordRecoveryService, PasswordRecoveryService>();
 builder.Services.AddScoped<IOperatorPasswordResetService, OperatorPasswordResetService>();
 builder.Services.AddScoped<ISchoolSignupService, SchoolSignupService>();
@@ -787,6 +789,7 @@ SchoolPlatform.Api.Endpoints.InventoryEndpoints.MapInventoryEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.FeesEndpoints.MapFeesEndpoints(app);
 
+SchoolPlatform.Api.Endpoints.SelfProfileEndpoints.MapSelfProfileEndpoints(app);
 SchoolPlatform.Api.Endpoints.AuthenticatedChangePasswordEndpoints.MapAuthenticatedChangePasswordEndpoints(app);
 SchoolPlatform.Api.Endpoints.AuthenticationRecoveryEndpoints.MapAuthenticationRecoveryEndpoints(app);
 SchoolPlatform.Api.Endpoints.PlatformAdminEndpoints.MapPlatformAdminEndpoints(app);

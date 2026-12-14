@@ -5,9 +5,11 @@ import {
   LogOut,
   Menu,
   X,
+  UserRound,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 
 import { TenantBrand } from "@/components/tenant/tenant-brand";
 import { SidebarNavigation } from "@/components/navigation/admin-sidebar";
@@ -37,9 +39,14 @@ export function AdminHeader({
   const [loggingOut, setLoggingOut] =
     useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
+  const profileMenuItemsRef = useRef<(HTMLButtonElement | HTMLAnchorElement | null)[]>([]);
 
   async function logout() {
     setLoggingOut(true);
+    setProfileMenuOpen(false);
 
     try {
       await fetch("/api/auth/logout", {
@@ -51,6 +58,43 @@ export function AdminHeader({
       router.refresh();
     }
   }
+
+  function closeProfileMenu(focusBack = true) {
+    setProfileMenuOpen(false);
+    if (focusBack) profileTriggerRef.current?.focus();
+  }
+
+  // Escape closes the menu and returns focus to the trigger.
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeProfileMenu(true);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const items = profileMenuItemsRef.current.filter(Boolean) as HTMLElement[];
+        if (items.length === 0) return;
+        const current = document.activeElement as HTMLElement | null;
+        const index = items.indexOf(current as HTMLElement);
+        const next = event.key === "ArrowDown"
+          ? (index + 1) % items.length
+          : (index - 1 + items.length) % items.length;
+        items[next].focus();
+      }
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [profileMenuOpen]);
 
   const initial =
     email.charAt(0).toUpperCase();
@@ -99,33 +143,69 @@ export function AdminHeader({
         <div className="flex items-center gap-2 sm:gap-4">
           <div className="mx-1 h-8 w-px bg-white/15" />
 
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-tenant-primary font-bold text-black">
-              {initial}
-            </div>
-
-            <div className="hidden max-w-48 text-left md:block">
-              <div className="truncate text-sm font-semibold">
-                {email}
-              </div>
-
-              <div className="text-xs text-white/60">
-                {role}
-              </div>
-            </div>
-
-            <ChevronDown className="hidden h-4 w-4 text-white/60 md:block" />
-
+          <div className="relative" ref={profileMenuRef}>
             <button
+              ref={profileTriggerRef}
               type="button"
-              onClick={logout}
-              disabled={loggingOut}
-              className="ml-1 rounded-md p-2 text-white/60 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
-              title="Sign out"
-              aria-label="Sign out"
+              aria-haspopup="menu"
+              aria-expanded={profileMenuOpen}
+              aria-controls="profile-menu"
+              onClick={() => setProfileMenuOpen(open => !open)}
+              className="flex items-center gap-3 rounded-md px-2 py-1.5 transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
-              <LogOut className="h-4 w-4" />
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tenant-primary font-bold text-black" aria-hidden="true">
+                {initial}
+              </span>
+
+              <span className="hidden max-w-48 text-left md:block">
+                <span className="block truncate text-sm font-semibold">
+                  {email}
+                </span>
+
+                <span className="block text-xs text-white/60">
+                  {role}
+                </span>
+              </span>
+
+              <ChevronDown aria-hidden="true" className={`hidden h-4 w-4 text-white/60 transition-transform md:block ${profileMenuOpen ? "rotate-180" : ""}`} />
             </button>
+
+            {profileMenuOpen && (
+              <div
+                id="profile-menu"
+                role="menu"
+                aria-label="Account"
+                className="absolute right-0 top-full z-50 mt-2 w-60 origin-top-right rounded-md border border-border bg-white py-1 text-foreground shadow-lg"
+              >
+                <div className="border-b border-border px-4 py-3 md:hidden">
+                  <div className="text-sm font-semibold text-foreground">{email}</div>
+                  <div className="text-xs text-muted-foreground">{role}</div>
+                </div>
+
+                <Link
+                  role="menuitem"
+                  ref={node => { profileMenuItemsRef.current[0] = node; }}
+                  href={`/app/${encodeURIComponent(tenantSlug)}/profile`}
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-4 py-2 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-tenant-primary"
+                >
+                  <UserRound className="h-4 w-4 text-muted-foreground" />
+                  View profile
+                </Link>
+
+                <button
+                  ref={node => { profileMenuItemsRef.current[1] = node; }}
+                  role="menuitem"
+                  type="button"
+                  onClick={() => void logout()}
+                  disabled={loggingOut}
+                  className="flex w-full items-center gap-2.5 px-4 py-2 text-sm text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-tenant-primary disabled:opacity-50"
+                >
+                  <LogOut className="h-4 w-4 text-muted-foreground" />
+                  {loggingOut ? "Signing out…" : "Sign out"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
