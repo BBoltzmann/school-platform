@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Printer, RefreshCcw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -88,6 +88,7 @@ export function StudentReportPreview({
   backLabel: string;
 }) {
   const id = studentId;
+  const router = useRouter();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   const pathname = usePathname();
   const [termId, setTermId] = useState("");
@@ -130,21 +131,8 @@ export function StudentReportPreview({
     return () => controller.abort();
   }, [load, termId]);
 
-  async function saveChoice(groupId: string) {
-    if (!report || !choices[groupId]) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await fetch(`/api/students/${encodeURIComponent(id)}/parallel-subject-choice`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ academicSessionId: report.academicSessionId,
-          classGroupId: report.classGroupId, parallelSubjectGroupId: groupId,
-          subjectId: choices[groupId] }),
-      });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save subject choice.");
-      await load(termId, new AbortController().signal);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save subject choice."); }
-    finally { setSaving(false); }
+  function saveChoice() {
+    router.push(`/app/${encodeURIComponent(tenantSlug)}/assessments/readiness`);
   }
 
   async function correctMark(assessmentId: string, action: "void" | "restore") {
@@ -256,15 +244,14 @@ export function StudentReportPreview({
           {report.parallelGroups.map(group => <div key={group.groupId} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
             <span className="min-w-44 text-sm font-medium">{group.groupName}</span>
             <select className="rounded-md border bg-background p-2 text-sm" aria-label={`Subject choice for ${group.groupName}`}
-              disabled={!report.canManageSubjectChoices || saving}
+              disabled
               value={choices[group.groupId] ?? ""}
               onChange={event => setChoices(previous => ({ ...previous, [group.groupId]: event.target.value }))}>
               <option value="">Not yet confirmed</option>
               {group.options.map(option => <option key={option.subjectId} value={option.subjectId}>{option.subjectName}</option>)}
             </select>
-            {report.canManageSubjectChoices && <Button size="sm" variant="outline" disabled={saving || !choices[group.groupId] ||
-              choices[group.groupId] === (group.selectedSubjectId ?? "")}
-              onClick={() => void saveChoice(group.groupId)}>Confirm selection</Button>}
+            {report.canManageSubjectChoices && <Button size="sm" variant="outline" disabled={saving}
+              onClick={saveChoice}>Review choice and score evidence</Button>}
             {!group.selectedSubjectId && <span className="text-xs text-amber-700">Needs confirmation</span>}
           </div>)}
         </section>}

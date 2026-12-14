@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   AlertTriangle,
   ClipboardCheck,
@@ -6,7 +7,13 @@ import {
 import { AssessmentWorkspace } from "@/components/assessments/assessment-workspace";
 import { getAssessmentSetup } from "@/lib/api/assessments";
 
-export default async function AssessmentsPage() {
+export default async function AssessmentsPage({ params, searchParams }: {
+  params: Promise<{ tenantSlug: string }>;
+  searchParams: Promise<{ classGroupId?: string; subjectId?: string; academicTermId?: string }>;
+}) {
+  const { tenantSlug } = await params;
+  const query = await searchParams;
+
   const setup =
     await getAssessmentSetup();
 
@@ -77,7 +84,11 @@ export default async function AssessmentsPage() {
         </div>
       </div>
 
+      <Link className="inline-block rounded border px-4 py-2 text-sm underline" href={`/app/${tenantSlug}/assessments/readiness`}>Assessment readiness and student choices</Link>
       <AssessmentWorkspace
+        key={`${query.classGroupId ?? ""}:${query.subjectId ?? ""}:${query.academicTermId ?? ""}`}
+        initialSelection={setup.assignments?.some(p => p.classGroupId === query.classGroupId && p.subjectId === query.subjectId) ? { classGroupId: query.classGroupId!, subjectId: query.subjectId! } : undefined}
+        initialTermId={setup.terms.some(t => t.id === query.academicTermId) ? query.academicTermId : undefined}
         setup={setup}
         allowedPairs={setup.assignments}
       />
