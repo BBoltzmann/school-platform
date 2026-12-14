@@ -324,17 +324,16 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.getByLabel("Edit fixed amount").fill("20000");
   console.info("[finance-e2e] submitting discount definition update");
 
-  const saveButton = definitionRow.getByRole("button", { name: "Save changes" });
-  const saveDiagnostic = await saveButton.evaluate((element: HTMLButtonElement) => {
-    const rect = element.getBoundingClientRect();
-    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    return { disabled: element.disabled, rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, hit: hit?.outerHTML.slice(0, 300), html: element.outerHTML };
-  });
-  console.info(`[finance-e2e] Save button DOM ${JSON.stringify(saveDiagnostic)}`);
+  // Editing switches the definition row into a form; scope the action to the
+  // accessible control rather than a presentation-class selector that can stop
+  // matching after React replaces the row contents.
+  const saveButton = page.getByRole("button", { name: "Save changes" });
+  await expect(saveButton).toBeVisible();
+  await expect(saveButton).toBeEnabled();
   await saveButton.click({ timeout: 10_000 });
 
   await expect(page.getByRole("alert")).toContainText("Confirm updating Browser Discount to 20,000");
-  await definitionRow.getByRole("button", { name: "Confirm discount update" }).click();
+  await page.getByRole("button", { name: "Confirm discount update" }).click();
   console.info(`[finance-e2e] update click returned; responses=${JSON.stringify(editResponses)}`);
   await expect(page.getByText("Discount definition updated. Previously applied amounts are unchanged.")).toBeVisible();
   await expect(definitionRow).toContainText("20,000");
