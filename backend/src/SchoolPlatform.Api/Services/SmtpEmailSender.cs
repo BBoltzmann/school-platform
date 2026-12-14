@@ -1,11 +1,14 @@
 using System.Net;
 using System.Net.Mail;
+using System.Net.Sockets;
 using SchoolPlatform.Application.Email;
 
 namespace SchoolPlatform.Api.Services;
 
 public sealed class SmtpEmailSender(IWebHostEnvironment environment, ILogger<SmtpEmailSender> logger) : IEmailSender
 {
+    private const int DefaultTimeoutSeconds = 20;
+
     private sealed record SmtpConfig(string Host, string From, string? Username, string? Password, bool UseTls, int Port);
 
     private SmtpConfig ResolveConfig()
@@ -28,9 +31,20 @@ public sealed class SmtpEmailSender(IWebHostEnvironment environment, ILogger<Smt
         return new SmtpConfig(host, from, username, password, useTls, port);
     }
 
+    // Bounded wait on the provider. A slow or unreachable SMTP provider must not
+    // hang the request — or the administrator's browser — for an unbounded time.
+    // The frontend BFF gives up at 30 seconds, so the backend bound stays under that.
+    private static int ReadTimeoutSeconds()
+    {
+        if (int.TryParse(Environment.GetEnvironmentVariable("EMAIL_SEND_TIMEOUT_SECONDS"), out var configured))
+            return Math.Clamp(configured, 1, 25);
+        return DefaultTimeoutSeconds;
+    }
+
     private async Task SendAsync(string toEmail, string subject, string body, CancellationToken cancellationToken)
     {
         var config = ResolveConfig();
+        var timeoutSeconds = ReadTimeoutSeconds();
         using var client = new SmtpClient(config.Host, config.Port)
         {
             EnableSsl = config.UseTls,
@@ -44,9 +58,32 @@ public sealed class SmtpEmailSender(IWebHostEnvironment environment, ILogger<Smt
             IsBodyHtml = false,
         };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        await client.SendMailAsync(message, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        try
+        {
+            await client.SendMailAsync(message, timeout.Token);
+        }
+        catch (Exception exception)
+        {
+            // Sanitized: the exception category and the bound — never payloads,
+            // credentials, recipients, codes, or email bodies.
+            logger.LogWarning("Recovery email delivery failed: {Category} after {LimitSeconds}s.", CategoryFor(exception), timeoutSeconds);
+            throw;
+        }
     }
+
+    // Normalizes the provider failure to a safe category name. The service layer
+    // swallows the exception (delivery is best-effort), so this is the one and
+    // only place a delivery failure is logged.
+    private static string CategoryFor(Exception exception) => exception switch
+    {
+        TaskCanceledException => "timeout",
+        TimeoutException => "timeout",
+        SmtpException => "provider",
+        SocketException => "network",
+        IOException => "network",
+        _ => "unknown",
+    };
 
     public async Task SendPasswordResetAsync(string email, Uri resetUrl, CancellationToken cancellationToken = default)
     {

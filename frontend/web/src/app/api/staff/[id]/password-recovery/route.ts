@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticatedBackendFetch } from "@/lib/api/authenticated-backend";
+import { ADMIN_RECOVERY_TIMEOUT_MS, isAbortLike } from "@/lib/auth/admin-recovery";
 
 const UNAVAILABLE = "Unable to reach the authentication service. Please try again later.";
 
@@ -46,7 +47,10 @@ export async function POST(
   try {
     const response = await authenticatedBackendFetch(
       `/api/staff/${id}/password-recovery`,
-      { method: "POST", cache: "no-store" }
+      // Bounded wait on the provider. The sender already caps its own attempt
+      // (EMAIL_SEND_TIMEOUT_SECONDS, ceiling 25s); this bound is the honest 504
+      // that keeps a stalled backend from hanging the admin page forever.
+      { method: "POST", cache: "no-store", signal: AbortSignal.timeout(ADMIN_RECOVERY_TIMEOUT_MS) }
     );
     if (!response) {
       return NextResponse.json(
@@ -55,7 +59,13 @@ export async function POST(
       );
     }
     return await handleParsed(response);
-  } catch {
+  } catch (error) {
+    if (isAbortLike(error)) {
+      return NextResponse.json(
+        { status: "timeout", message: "The send took too long. Please try again shortly." },
+        { status: 504 }
+      );
+    }
     return NextResponse.json(
       { status: "unavailable", message: UNAVAILABLE },
       { status: 503 }

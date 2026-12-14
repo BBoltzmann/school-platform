@@ -24,6 +24,9 @@ using SchoolPlatform.Infrastructure.Persistence;
 using SchoolPlatform.Infrastructure.Platform;
 using SchoolPlatform.Infrastructure.Fees;
 
+using Microsoft.Extensions.Logging;
+using System.Net.Http;
+
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString =
@@ -218,7 +221,27 @@ builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<AuthAccountLimiter>();
 builder.Services.AddSingleton<ITemporaryPasswordResetAccess, TemporaryPasswordResetAccess>();
 builder.Services.AddSingleton<IOneTimeCodeProtection, OneTimeCodeProtection>();
-builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<IEmailSender>(serviceProvider =>
+{
+    // Provider selection: 'gmail' (also 'google') selects the Gmail sender;
+    // 'https' (also 'resend') selects the HTTPS sender; anything else resolves
+    // to the SMTP sender, which fails closed on missing configuration.
+    var environment = serviceProvider.GetRequiredService<IWebHostEnvironment>();
+    var factory = serviceProvider.GetRequiredService<ILoggerFactory>();
+    var provider = Environment.GetEnvironmentVariable("EMAIL_PROVIDER");
+    if (string.Equals(provider, "gmail", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(provider, "google", StringComparison.OrdinalIgnoreCase))
+    {
+        return new GmailEmailSender(environment, factory.CreateLogger<GmailEmailSender>(), serviceProvider.GetRequiredService<IHttpClientFactory>());
+    }
+    if (string.Equals(provider, "https", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(provider, "resend", StringComparison.OrdinalIgnoreCase))
+    {
+        return new HttpsEmailSender(environment, factory.CreateLogger<HttpsEmailSender>(), serviceProvider.GetRequiredService<IHttpClientFactory>());
+    }
+    return new SmtpEmailSender(environment, factory.CreateLogger<SmtpEmailSender>());
+});
 builder.Services.AddScoped<ISelfProfileService, SchoolPlatform.Infrastructure.Profile.SelfProfileService>();
 builder.Services.AddScoped<IPasswordRecoveryService, PasswordRecoveryService>();
 builder.Services.AddScoped<IOperatorPasswordResetService, OperatorPasswordResetService>();
