@@ -393,7 +393,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.off("dialog", editDialog);
   await expect(active).toContainText("₦25,000");
   await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount - 5_000);
-  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
+  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue, { useInnerText: true });
   const cancelDialog = async (dialog: import("@playwright/test").Dialog) => { await dialog.accept("Approved cancellation for browser verification"); };
   page.on("dialog", cancelDialog);
   await active.getByRole("button", { name: "Cancel discount" }).click();
@@ -401,7 +401,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await expect(rows.filter({ hasText: "Cancelled · retained in history" })).toHaveCount(2);
   await expect(active).toHaveCount(0);
   await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount + 20_000);
-  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
+  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue, { useInnerText: true });
 
   const reapplyDialog = async (dialog: import("@playwright/test").Dialog) => {
     if (dialog.message().startsWith("Enter the discount id")) {
@@ -414,7 +414,7 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.off("dialog", reapplyDialog);
   await expect(active).toContainText("₦20,000");
   await expect.poll(outstandingValue).toBe(originalBalanceWithAppliedDiscount);
-  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue);
+  await expect(page.getByTestId("metric-paid")).toHaveText(paidValue, { useInnerText: true });
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
   const secondPicker = page.getByPlaceholder("Search students by name, class or number", { exact: true });
