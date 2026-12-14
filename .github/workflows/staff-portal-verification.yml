@@ -3,7 +3,8 @@ name: Staff portal verification
 on:
   push:
     branches:
-      - arena/**
+      - arena/3f0adfdc-school-platform
+      - arena/b71c746d-school-platform
     paths:
       - .github/workflows/staff-portal-verification.yml
       - backend/src/SchoolPlatform.Api/Endpoints/AssessmentSetupEndpoints.cs
@@ -255,7 +256,8 @@ jobs:
         run: |
           set +e
           # Staff-owned specs only: the finance spec belongs to finance-verification.yml.
-          npx playwright test staff-portal.spec.ts staff-admin-flows.spec.ts 2>&1 | tee /tmp/e2e-playwright.log
+          # The admin suite rotates the shared fixture password. Run it last.
+          (npx playwright test staff-portal.spec.ts && npx playwright test staff-admin-flows.spec.ts) 2>&1 | tee /tmp/e2e-playwright.log
           result=${PIPESTATUS[0]}
           tail -n 40 /tmp/e2e-playwright.log >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Playwright walkthrough result::$(tail -n 16 /tmp/e2e-playwright.log | tr '\\n' ' ')"

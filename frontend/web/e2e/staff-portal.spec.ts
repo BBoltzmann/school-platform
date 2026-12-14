@@ -44,10 +44,8 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   console.info("[staff-e2e] opening assessments workspace");
   await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
   console.info(`[staff-e2e] assessment document loaded url=${page.url()}`);
-  // The shared Field component currently renders adjacent text labels without htmlFor bindings.
-  // Assert the visible class/subject selects by their stable ordering after term selection.
-  await expect(page.locator("select").nth(1)).toHaveValue(fixture.class1);
-  await expect(page.locator("select").nth(2)).toHaveValue(fixture.subject);
+  await expect(page.getByLabel("Class", { exact: true })).toHaveValue(fixture.class1);
+  await expect(page.getByLabel("Subject", { exact: true })).toHaveValue(fixture.subject);
   const addAssessment = page.getByRole("button", { name: "Add Assessment" });
 
   const selectDiagnostics = await page.locator("select").evaluateAll(nodes => nodes.map(node => ({ value: (node as HTMLSelectElement).value, options: Array.from((node as HTMLSelectElement).options).map(option => option.value) })));
@@ -100,6 +98,12 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
     email: fixture.adminEmail, password: fixture.adminPassword, tenantSlug: fixture.tenant,
   } })).ok()).toBeTruthy();
   expect((await (await admin.request.get(gradebook)).json()).students).toHaveLength(2);
+  await admin.goto(`/app/${fixture.tenant}/assessments`);
+  await admin.getByLabel("Academic Term", { exact: true }).selectOption(fixture.term);
+  await admin.getByLabel("Class", { exact: true }).selectOption(fixture.class1);
+  await admin.getByLabel("Subject", { exact: true }).selectOption(fixture.subject);
+  await admin.getByRole("button", { name: "Enter Scores" }).click();
+  await expect(admin.locator("input[id^='mobile-score-']")).toHaveCount(2);
   for (const [index, subjectId] of [fixture.subject, fixture.art].entries()) {
     const choice = await admin.request.put(`/api/students/${ordinary.students[index].studentId}/parallel-subject-choice`, {
       data: { academicSessionId: fixture.session, classGroupId: fixture.class1, parallelSubjectGroupId: group, subjectId },

@@ -1665,13 +1665,10 @@ function Field({
     React.ReactNode;
 }) {
   return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">
-        {label}
-      </label>
-
+    <label className="block space-y-2">
+      <span className="block text-sm font-medium">{label}</span>
       {children}
-    </div>
+    </label>
   );
 }
 
