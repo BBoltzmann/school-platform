@@ -26,11 +26,13 @@ public sealed class ParallelSubjectGroup : TenantEntity
     public Guid ClassGroupId { get; private set; }
     public string? DisplayName { get; private set; }
     public bool IsActive { get; private set; }
+    public bool IsDraft { get; private set; }
     public AcademicSession AcademicSession { get; private set; } = null!;
     public ClassGroup ClassGroup { get; private set; } = null!;
     public ICollection<ParallelSubjectGroupMember> Members { get; private set; } = new List<ParallelSubjectGroupMember>();
 
     public void UpdateDisplayName(string? displayName) => DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim();
-    public void Deactivate() => IsActive = false;
-    public void Activate() => IsActive = true;
+    public void Deactivate() { IsActive = false; IsDraft = false; }
+    public void MakeDraft() { IsActive = false; IsDraft = true; }
+    public void Activate() { IsActive = true; IsDraft = false; }
 }

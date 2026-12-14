@@ -11,16 +11,16 @@ const migration = read("backend/src/SchoolPlatform.Infrastructure/Persistence/Mi
 const ui = read("frontend/web/src/components/reports/student-report-preview.tsx");
 const snapshot = read("backend/src/SchoolPlatform.Infrastructure/Persistence/Migrations/SchoolPlatformDbContextModelSnapshot.cs");
 
-test("reports and configured parallel groups require persisted per-student choices", () => {
+test("parallel alternatives require persisted per-student choice before inclusion", () => {
   assert.match(api, /StudentParallelSubjectChoices/);
   assert.match(api, /parallelIds\.Contains\(x\.Id\) \|\| selectedIds\.Contains\(x\.Id\)/);
   assert.match(api, /hasUnresolvedElectives/);
-  assert.match(choices, /StudentParallelSubjectChoiceUpdated/);
-  assert.match(choices, /m\.ClassSubject\.SubjectId == request\.SubjectId/);
-  assert.match(service, /var choices = _database\.StudentParallelSubjectChoices\.Where/);
-  assert.match(service, /choices\.Any\(c => c\.ParallelSubjectGroupId == m\.ParallelSubjectGroupId/);
-  assert.match(service, /c\.StudentId == enrollment\.StudentId && c\.SubjectId == assessment\.SubjectId/);
-  assert.match(service, /: !hasScore/);
+  assert.match(choices, /AssessmentReadinessService/);
+  const eligibility = read("backend/src/SchoolPlatform.Infrastructure/Assessments/AssessmentEligibility.cs");
+  const readiness = read("backend/src/SchoolPlatform.Infrastructure/Assessments/AssessmentReadinessService.cs");
+  assert.match(readiness, /ParallelSubjectChoiceResolved/);
+  assert.match(readiness, /snapshot.Alternatives.Any/);
+  assert.match(eligibility, /StudentParallelSubjectChoices\.Any/);
 });
 
 test("scores are recoverable, audited, and do not count after being voided", () => {

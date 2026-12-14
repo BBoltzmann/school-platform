@@ -34,6 +34,14 @@ public sealed class AssessmentService : IAssessmentService
         _currentUser = currentUser;
     }
 
+    public async Task<AssessmentReadiness> GetReadinessAsync(Guid academicTermId, Guid classGroupId,
+        Guid subjectId, CancellationToken cancellationToken = default)
+    {
+        await EnsureAssessmentAccessAsync(academicTermId, classGroupId, subjectId, _tenantContext.TenantId, cancellationToken);
+        return await new AssessmentReadinessService(_database, _tenantContext, _currentUser)
+            .SubjectAsync(academicTermId, classGroupId, subjectId, cancellationToken);
+    }
+
     public async Task<IReadOnlyCollection<AssessmentResult>>
         GetAssessmentsAsync(
             Guid academicTermId,
@@ -328,7 +336,8 @@ public sealed class AssessmentService : IAssessmentService
         return new AssessmentScoreSheetResult(
             assessment,
             weightTotal,
-            rows);
+            rows,
+            await GetReadinessAsync(assessment.AcademicTermId, assessment.ClassGroupId, assessment.SubjectId, cancellationToken));
     }
 
     public async Task<AssessmentScoreSheetResult>
@@ -569,7 +578,7 @@ public sealed class AssessmentService : IAssessmentService
                     student.AdmissionNumber,
                     student.Name,
                     Round(total),
-                    cells, student.IsEligibleForEntry));
+                    cells));
         }
 
         var configuredWeight =
@@ -671,43 +680,38 @@ public sealed class AssessmentService : IAssessmentService
             CancellationToken cancellationToken,
             bool includePreviouslyScored = false)
     {
-        var members = _database.ParallelSubjectGroupMembers.Where(m =>
-            m.TenantId == tenantId && m.ClassSubject.SubjectId == assessment.SubjectId &&
-            m.ClassSubject.ClassGroupId == assessment.ClassGroupId &&
-            m.ParallelSubjectGroup.IsActive &&
-            m.ParallelSubjectGroup.AcademicSessionId == assessment.AcademicSessionId &&
-            m.ParallelSubjectGroup.ClassGroupId == assessment.ClassGroupId);
-        var choices = _database.StudentParallelSubjectChoices.Where(c =>
-            c.TenantId == tenantId && c.ClassGroupId == assessment.ClassGroupId &&
-            c.AcademicSessionId == assessment.AcademicSessionId);
-        var scored = _database.AcademicAssessmentScores.Where(s =>
-            s.TenantId == tenantId && !s.IsVoided && s.AcademicAssessment.IsActive &&
-            s.AcademicAssessment.AcademicTermId == assessment.AcademicTermId &&
-            s.AcademicAssessment.ClassGroupId == assessment.ClassGroupId &&
-            s.AcademicAssessment.SubjectId == assessment.SubjectId);
-
-        // A legacy group without choices can continue an existing subject gradebook,
-        // not enrol the entire class in each alternative. Once configured, only an
-        // explicit matching choice permits entry, even for previously scored pupils.
-        var roster = from enrollment in _database.StudentEnrollments.AsNoTracking()
-                     where enrollment.TenantId == tenantId &&
-                           enrollment.AcademicSessionId == assessment.AcademicSessionId &&
-                           enrollment.ClassGroupId == assessment.ClassGroupId
-                     let student = enrollment.Student
-                     let hasScore = scored.Any(s => s.StudentId == enrollment.StudentId)
-                     let eligible = enrollment.IsCurrent && enrollment.IsActive && student.IsActive &&
-                         !members.Any(m => choices.Any(c => c.ParallelSubjectGroupId == m.ParallelSubjectGroupId)
-                             ? !choices.Any(c => c.ParallelSubjectGroupId == m.ParallelSubjectGroupId &&
-                                 c.StudentId == enrollment.StudentId && c.SubjectId == assessment.SubjectId)
-                             : !hasScore)
-                     where eligible || (includePreviouslyScored && hasScore)
-                     orderby student.LastName, student.FirstName
-                     select new StudentProjection(enrollment.StudentId, student.AdmissionNumber,
-                         student.MiddleName == null
-                             ? student.FirstName + " " + student.LastName
-                             : student.FirstName + " " + student.MiddleName + " " + student.LastName,
-                         eligible);
-        return await roster.ToListAsync(cancellationToken);
+        var eligibleIds = AssessmentEligibility.Eligible(_database, tenantId, assessment.AcademicSessionId,
+            assessment.AcademicTermId, assessment.ClassGroupId, assessment.SubjectId).Select(e => e.StudentId);
+        return await _database.StudentEnrollments.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AcademicSessionId == assessment.AcademicSessionId &&
+                x.ClassGroupId == assessment.ClassGroupId &&
+                (eligibleIds.Contains(x.StudentId) || (includePreviouslyScored &&
+                    _database.AcademicAssessmentScores.Any(sc => sc.TenantId == tenantId &&
+                        sc.StudentId == x.StudentId && !sc.IsVoided && sc.AcademicAssessment.IsActive &&
+                        sc.AcademicAssessment.TenantId == tenantId &&
+                        sc.AcademicAssessment.AcademicSessionId == assessment.AcademicSessionId &&
+                        sc.AcademicAssessment.AcademicTermId == assessment.AcademicTermId &&
+                        sc.AcademicAssessment.ClassGroupId == assessment.ClassGroupId &&
+                        sc.AcademicAssessment.SubjectId == assessment.SubjectId))))
+            .OrderBy(x =>
+                x.Student.LastName)
+            .ThenBy(x =>
+                x.Student.FirstName)
+            .Select(x => new StudentProjection(
+                x.StudentId,
+                x.Student.AdmissionNumber,
+                x.Student.MiddleName == null
+                    ? x.Student.FirstName +
+                      " " +
+                      x.Student.LastName
+                    : x.Student.FirstName +
+                      " " +
+                      x.Student.MiddleName +
+                      " " +
+                      x.Student.LastName))
+            .Distinct()
+            .ToListAsync(
+                cancellationToken);
     }
 
     private async Task<decimal>
@@ -936,8 +940,7 @@ public sealed class AssessmentService : IAssessmentService
     private sealed record StudentProjection(
         Guid Id,
         string AdmissionNumber,
-        string Name,
-        bool IsEligibleForEntry);
+        string Name);
 
     private sealed record AssessmentProjection(
         Guid Id,

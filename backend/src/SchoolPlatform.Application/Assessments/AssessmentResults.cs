@@ -19,7 +19,7 @@ public sealed record AssessmentResult(
 public sealed record AssessmentScoreSheetResult(
     AssessmentResult Assessment,
     decimal ConfiguredWeightTotal,
-    IReadOnlyCollection<AssessmentStudentScoreResult> Students);
+    IReadOnlyCollection<AssessmentStudentScoreResult> Students, AssessmentReadiness? Readiness = null);
 
 public sealed record AssessmentStudentScoreResult(
     Guid StudentId,
@@ -52,8 +52,7 @@ public sealed record AssessmentGradebookStudentResult(
     string AdmissionNumber,
     string StudentName,
     decimal TotalWeightedScore,
-    IReadOnlyCollection<AssessmentGradebookScoreResult> Scores,
-    bool IsEligibleForEntry);
+    IReadOnlyCollection<AssessmentGradebookScoreResult> Scores);
 
 public sealed record AssessmentGradebookScoreResult(
     Guid AssessmentId,

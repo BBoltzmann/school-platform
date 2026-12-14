@@ -26,9 +26,8 @@ import type {
   AssessmentGradebook,
   AssessmentScoreSheet,
   AssessmentSetup,
+  AssessmentReadiness,
 } from "@/types/assessments";
-
-const EMPTY_ROSTER_HELP = "No eligible students. Ask an administrator to check active class enrolments for this session. For parallel subjects, go to Students → student profile → Report Card → Individual parallel-subject selections. Choose the verified subject and click Confirm selection.";
 
 const ASSESSMENT_TYPES = [
   "Test",
@@ -44,18 +43,20 @@ export function AssessmentWorkspace({
   setup,
   allowedPairs,
   initialSelection,
+  initialTermId,
   allowDelete = true,
 }: {
   setup: AssessmentSetup;
   allowedPairs?: ReadonlyArray<{ classGroupId: string; subjectId: string }>;
   initialSelection?: { classGroupId: string; subjectId: string };
   allowDelete?: boolean;
+  initialTermId?: string;
 }) {
   const [
     academicTermId,
     setAcademicTermId,
   ] = useState(
-    setup.terms[0]?.id ?? ""
+    initialTermId ?? setup.terms[0]?.id ?? ""
   );
 
   const [
@@ -73,6 +74,8 @@ export function AssessmentWorkspace({
       ? allowedPairs.find((pair) => pair.classGroupId === setup.classes[0]?.id)?.subjectId
       : setup.subjects[0]?.id) ?? ""
   );
+
+  const [readiness, setReadiness] = useState<AssessmentReadiness | null>(null);
 
   const [
     assessments,
@@ -193,6 +196,7 @@ export function AssessmentWorkspace({
     setError(null);
     setNotice(null);
     setScoreSheet(null);
+    setReadiness(null);
     setAssessments([]);
     setGradebook(null);
 
@@ -216,6 +220,12 @@ export function AssessmentWorkspace({
       if (!Array.isArray(assessmentResult)) {
         throw new Error("The server returned an invalid assessment list. Try again or contact the school administrator.");
       }
+
+      const readinessResponse = await fetch(`/api/assessments/readiness?${query}`, { cache: "no-store" });
+      const readinessResult = await readinessResponse.json().catch(() => null);
+      if (requestId !== loadRequest.current) return;
+      if (!readinessResponse.ok) throw new Error(assessmentFetchError(readinessResponse.status, "assessment readiness", readinessResult));
+      if (readinessResult && Array.isArray(readinessResult.reasons)) setReadiness(readinessResult);
 
       // No configured assessments is a valid, successful response.
       if (assessmentResult.length === 0) {
@@ -627,16 +637,15 @@ export function AssessmentWorkspace({
     }
   }
 
-  const eligibleStudents = gradebook?.students.filter(student => student.isEligibleForEntry !== false) ?? [];
   const enteredScores = gradebook
-    ? eligibleStudents.reduce(
+    ? gradebook.students.reduce(
         (sum, student) =>
           sum + student.scores.filter((score) => score.rawScore !== null && score.rawScore !== undefined).length,
         0,
       )
     : 0;
   const expectedScores = gradebook
-    ? eligibleStudents.length * gradebook.assessments.length
+    ? gradebook.students.length * gradebook.assessments.length
     : 0;
   const missingScores = Math.max(0, expectedScores - enteredScores);
 
@@ -1084,7 +1093,7 @@ export function AssessmentWorkspace({
             <ClipboardList className="mx-auto h-9 w-9 text-muted-foreground" />
 
             <h3 className="mt-3 font-medium">
-              No assessments yet
+              No assessment components have been configured for this class and subject.
             </h3>
 
             <p className="mt-1 text-sm text-muted-foreground">
@@ -1098,8 +1107,9 @@ export function AssessmentWorkspace({
             {assessments.map(
               (assessment) => (
                 <div
-                  data-testid={`assessment-${assessment.id}`}
-                  key={assessment.id}
+                  key={
+                    assessment.id
+                  }
                   className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div>
@@ -1118,14 +1128,14 @@ export function AssessmentWorkspace({
                     </div>
 
                     {gradebook && (() => {
-                      const entered = eligibleStudents.filter((student) =>
+                      const entered = gradebook.students.filter((student) =>
                         student.scores.some((score) =>
                           score.assessmentId === assessment.id && score.rawScore !== null && score.rawScore !== undefined,
                         ),
                       ).length;
                       return (
                         <p className="mt-2 text-sm font-medium">
-                          {entered} of {eligibleStudents.length} students scored · {eligibleStudents.length - entered} pending
+                          {entered} of {gradebook.students.length} students scored · {gradebook.students.length - entered} pending
                         </p>
                       );
                     })()}
@@ -1175,6 +1185,24 @@ export function AssessmentWorkspace({
         )}
       </section>
 
+      {readiness && readiness.reasons.some(reason => ["no_active_students", "missing_parallel_choices", "conflicting_choices", "parallel_group_draft"].includes(reason)) && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          {readiness.activeStudents === 0 ? "There are no active enrolled students in this class and session." :
+            readiness.reasons.includes("missing_parallel_choices") ?
+              `${readiness.unresolvedStudents} student choice(s) need administrator review. Existing marks remain available where no explicit choice overrides them.` :
+              readiness.reasons.includes("conflicting_choices") ? "Some parallel-subject choices conflict with saved marks. Ask your school administrator to review them." :
+              readiness.reasons.includes("parallel_group_draft") ? "This parallel group is a draft. Your school administrator must confirm all student choices before activation." : null}
+        </div>
+      )}
+      {scoreSheet && scoreSheet.students.length === 0 && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+          {scoreSheet.readiness?.reasons.includes("no_active_students")
+            ? "There are no active enrolled students in this class and session."
+            : scoreSheet.readiness?.reasons.includes("missing_parallel_choices")
+              ? "No students are currently assigned to this subject alternative. Your school administrator must complete the class’s parallel-subject choices."
+              : "No students are currently assigned to this subject alternative. Ask your school administrator to review the recorded choices."}
+        </div>
+      )}
       {scoreSheet && (
         <section className="overflow-hidden rounded-xl border bg-card shadow-sm">
           <div className="flex flex-col gap-3 border-b p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -1224,9 +1252,6 @@ export function AssessmentWorkspace({
             </Button>
           </div>
 
-          {!scoreSheet.students.length && (
-            <p role="status" className="p-5">{EMPTY_ROSTER_HELP}</p>
-          )}
           {/* On phones, entering one score per student is easier than scrolling a wide table. */}
           <div className="divide-y md:hidden">
             {scoreSheet.students.map((student) => {
@@ -1468,11 +1493,8 @@ function GradebookPanel({
         </div>
       </div>
 
-      {gradebook.students.some(student => student.isEligibleForEntry === false) && (
-        <p className="p-5 text-sm">Historical rows retain previous scores but do not count towards pending entry. Check enrolment and parallel-subject selections before making changes.</p>
-      )}
       {!gradebook.students.length && (
-        <p role="status" className="p-5">{EMPTY_ROSTER_HELP}</p>
+        <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
       )}
       <p className="px-5 pt-3 text-xs text-muted-foreground md:hidden">Review each student’s scores below without horizontal scrolling.</p>
       {/* On phones the entire gradebook must be readable without sideways scrolling. */}
@@ -1487,7 +1509,7 @@ function GradebookPanel({
             <article key={student.studentId} className="min-w-0 space-y-3 p-4">
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h3 className="break-words font-semibold">{student.studentName}{student.isEligibleForEntry === false && " (Historical)"}</h3>
+                  <h3 className="break-words font-semibold">{student.studentName}</h3>
                   <p className="text-xs text-muted-foreground">{student.admissionNumber}</p>
                 </div>
                 <div className="shrink-0 text-right">
@@ -1497,7 +1519,7 @@ function GradebookPanel({
               </div>
               <p className="text-xs text-muted-foreground">
                 {completed} of {gradebook.assessments.length} assessment scores entered
-                {student.isEligibleForEntry !== false && completed !== gradebook.assessments.length ? " · Incomplete" : ""}
+                {completed !== gradebook.assessments.length ? " · Incomplete" : ""}
               </p>
               <dl className="space-y-2">
                 {gradebook.assessments.map((assessment) => {
@@ -1579,7 +1601,7 @@ function GradebookPanel({
                     <div className="font-medium">
                       {
                         student.studentName
-                      }{student.isEligibleForEntry === false && " (Historical)"}
+                      }
                     </div>
 
                     <div className="mt-1 text-xs text-muted-foreground">
