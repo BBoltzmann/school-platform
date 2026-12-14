@@ -365,7 +365,12 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByText(/1 students/)).toBeVisible();
   await expect(page.getByText(/20,000 each/)).toBeVisible();
+  const applyResponsePromise = page.waitForResponse(response => response.url().includes("/api/fees/discounts/apply") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Confirm and apply" }).click();
+  const applyResponse = await applyResponsePromise;
+  const applyResponseBody = await applyResponse.text();
+  console.info(`[finance-e2e] apply response status=${applyResponse.status()} body=${applyResponseBody.slice(0, 500)}`);
+  expect(applyResponse.status(), `Discount apply BFF response: ${applyResponseBody}`).toBe(200);
   await expect(page.getByText(/Discount applied to 1 student/)).toBeVisible();
 
   await page.goto(`/app/${slug}/fees-management/student-accounts`);
