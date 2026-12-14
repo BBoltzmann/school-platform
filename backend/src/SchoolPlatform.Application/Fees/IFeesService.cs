@@ -3,6 +3,11 @@ namespace SchoolPlatform.Application.Fees;
 public interface IFeesService
 {
     Task<FeesOverviewResult> GetOverviewAsync(
+        Guid academicSessionId,
+        Guid academicTermId,
+        CancellationToken cancellationToken = default);
+
+    Task<FeesOverviewResult> GetOverviewAsync(
         Guid academicTermId,
         CancellationToken cancellationToken = default);
 

@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
-
+import { FeesOverviewWorkspace } from "@/components/fees/fees-overview";
+import { getFeesSetup } from "@/lib/api/fees";
 import { requireFinanceAccess } from "@/lib/auth/finance-access";
 
 type PageProps = {
@@ -8,14 +8,21 @@ type PageProps = {
   }>;
 };
 
-/**
- * Preserves the older Finance URL (/app/<tenant>/finance) for links and
- * bookmarks still in use. The intended finance destination is Fees
- * Management; the finance permission and school context are enforced
- * before redirecting.
- */
+/** Read-only Finance dashboard; billing actions remain in Fees Management. */
 export default async function FinancePage({ params }: PageProps) {
   const { tenantSlug } = await params;
-  const session = await requireFinanceAccess(tenantSlug);
-  redirect(`/app/${session.tenantSlug}/fees-management`);
+  await requireFinanceAccess(tenantSlug);
+  const setup = await getFeesSetup();
+
+  return (
+    <main className="space-y-6">
+      <header className="rounded-xl border bg-card p-5 shadow-sm">
+        <h1 className="text-xl font-semibold">Finance Dashboard</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Read-only billing and collections overview. Use Fees Management for billing actions.
+        </p>
+      </header>
+      <FeesOverviewWorkspace setup={setup} />
+    </main>
+  );
 }

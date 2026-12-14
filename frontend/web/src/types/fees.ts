@@ -49,7 +49,16 @@ export type FeesSetup = {
   currentSession: {
     id: string;
     name: string;
+    currentTermId?: string | null;
   } | null;
+  /** Older APIs omit historical session options; callers should retain current-session view. */
+  academicSessions?: Array<{
+    id: string;
+    name: string;
+    isCurrent: boolean;
+    currentTermId: string | null;
+    terms: FeesOption[];
+  }>;
   terms: FeesOption[];
   levels: FeesOption[];
   classes: FeesOption[];
@@ -89,6 +98,7 @@ export type FeeItemCollection = {
 };
 
 export type FeesOverview = {
+  academicSessionId?: string;
   academicTermId: string;
   totalBilled: number;
   totalCollected: number;
@@ -100,5 +110,13 @@ export type FeesOverview = {
   fullyPaidStudents: number;
   topOutstanding: OutstandingStudent[];
   recentPayments: RecentFeePayment[];
-  collectionsByFeeItem: FeeItemCollection[];
+  /** Absent on older API deployments; absent means unavailable, not zero. */
+  collectionsByFeeItem?: FeeItemCollection[];
+  /** Additive net-accounting breakdown; unavailable on pre-upgrade APIs. */
+  netPayable?: number;
+  settledCharges?: number;
+  unallocatedCashApplied?: number;
+  totalDiscounts?: number;
+  debitAdjustments?: number;
+  creditAdjustments?: number;
 };

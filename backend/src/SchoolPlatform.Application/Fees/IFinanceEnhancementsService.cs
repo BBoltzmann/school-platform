@@ -9,6 +9,8 @@ public interface IFinanceEnhancementsService
     Task<DiscountPreviewResult> PreviewDiscountAsync(ApplyDiscountRequest request, CancellationToken ct = default);
     Task<DiscountPreviewResult> ApplyDiscountAsync(ApplyDiscountRequest request, CancellationToken ct = default);
     Task ReverseDiscountApplicationAsync(Guid applicationId, string reason, CancellationToken ct = default);
+    Task AdjustStudentDiscountAsync(Guid assignmentId, AdjustStudentDiscountRequest request, CancellationToken ct = default);
+    Task ReverseStudentDiscountAsync(Guid assignmentId, string reason, CancellationToken ct = default);
     Task<FinanceAdjustmentResult> CreateAdjustmentAsync(CreateAdjustmentRequest request, CancellationToken ct = default);
     Task ReverseAdjustmentAsync(Guid adjustmentId, string reason, CancellationToken ct = default);
     Task<CarryForwardPreviewResult> PreviewCarryForwardAsync(CarryForwardRequest request, CancellationToken ct = default);

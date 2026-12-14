@@ -19,6 +19,8 @@ public static class FeesEndpoints
         group.MapPost("/discounts/preview", async (ApplyDiscountRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ExecuteAsync(() => service.PreviewDiscountAsync(request, ct)));
         group.MapPost("/discounts/apply", async (ApplyDiscountRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ExecuteAsync(() => service.ApplyDiscountAsync(request, ct)));
         group.MapPost("/discounts/applications/{applicationId:guid}/reverse", async (Guid applicationId, ReverseFeePaymentRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ReverseDiscount(service, applicationId, request.Reason, ct));
+        group.MapPut("/discounts/assignments/{assignmentId:guid}", async (Guid assignmentId, AdjustStudentDiscountRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ExecuteAsync(async () => { await service.AdjustStudentDiscountAsync(assignmentId, request, ct); return new { success = true }; }));
+        group.MapPost("/discounts/assignments/{assignmentId:guid}/reverse", async (Guid assignmentId, ReverseFeePaymentRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ExecuteAsync(async () => { await service.ReverseStudentDiscountAsync(assignmentId, request.Reason, ct); return new { success = true }; }));
         group.MapPost("/adjustments", async (CreateAdjustmentRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ExecuteAsync(() => service.CreateAdjustmentAsync(request, ct)));
         group.MapPost("/adjustments/{adjustmentId:guid}/reverse", async (Guid adjustmentId, ReverseFeePaymentRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.configure") ? Results.Forbid() : await ReverseAdjustment(service, adjustmentId, request.Reason, ct));
         group.MapPost("/carry-forward/preview", async (CarryForwardRequest request, IFinanceEnhancementsService service, ICurrentUserContext user, CancellationToken ct) => !user.HasPermission("finance.read") ? Results.Forbid() : await ExecuteAsync(() => service.PreviewCarryForwardAsync(request, ct)));
@@ -27,6 +29,7 @@ public static class FeesEndpoints
         group.MapGet(
             "/overview",
             async (
+                Guid? academicSessionId,
                 Guid academicTermId,
                 IFeesService service,
                 ICurrentUserContext currentUser,
@@ -40,9 +43,9 @@ public static class FeesEndpoints
 
                 return await ExecuteAsync(
                     () =>
-                        service.GetOverviewAsync(
-                            academicTermId,
-                            cancellationToken));
+                        academicSessionId is Guid selectedSessionId
+                            ? service.GetOverviewAsync(selectedSessionId, academicTermId, cancellationToken)
+                            : service.GetOverviewAsync(academicTermId, cancellationToken));
             });
 
         group.MapGet(

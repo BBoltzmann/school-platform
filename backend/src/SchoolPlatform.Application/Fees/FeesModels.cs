@@ -194,7 +194,8 @@ public sealed record StudentDiscountResult(
     string Name,
     decimal Amount,
     bool IsReversed,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string? Reason = null);
 
 public sealed record StudentFeeLedgerEntryResult(
     string Type,
@@ -222,6 +223,13 @@ public sealed record FeesStudentOptionResult(
     string AdmissionNumber,
     string? ClassName);
 
+public sealed record FeesAcademicSessionResult(
+    Guid Id,
+    string Name,
+    bool IsCurrent,
+    Guid? CurrentTermId,
+    IReadOnlyCollection<FeesOptionResult> Terms);
+
 public sealed record FeesSetupResult(
     object? CurrentSession,
     IReadOnlyCollection<FeesOptionResult> Terms,
@@ -229,4 +237,5 @@ public sealed record FeesSetupResult(
     IReadOnlyCollection<FeesOptionResult> Classes,
     IReadOnlyCollection<FeesStudentOptionResult> Students,
     IReadOnlyCollection<FeeItemResult> FeeItems,
-    IReadOnlyCollection<FeeStructureResult> Structures);
+    IReadOnlyCollection<FeeStructureResult> Structures,
+    IReadOnlyCollection<FeesAcademicSessionResult> AcademicSessions);

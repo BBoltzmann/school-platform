@@ -38,6 +38,13 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
     const [amount, setAmount] = useState("");
     const [description, setDescription] = useState("");
     const [creating, setCreating] = useState(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingName, setEditingName] = useState("");
+    const [editingAmount, setEditingAmount] = useState("");
+    const [editingDescription, setEditingDescription] = useState("");
+    const [savingEdit, setSavingEdit] = useState(false);
+    const [confirmingEdit, setConfirmingEdit] = useState(false);
+    const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
 
     const [definitionId, setDefinitionId] = useState("");
     const [audience, setAudience] = useState("Student");
@@ -137,6 +144,38 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
         }
     }
 
+    async function saveEdit(item: Discount) {
+        const value = Number(editingAmount);
+        if (!editingName.trim() || !Number.isFinite(value) || value <= 0) { setError("Enter a name and a positive fixed amount."); return; }
+        setSavingEdit(true); setError(null); setMessage(null); setConfirmingEdit(false);
+        try {
+            const response = await fetch(`/api/fees/discounts/${item.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: editingName.trim(), description: editingDescription.trim() || null, defaultAmount: value }) });
+            const result = await response.json();
+            if (!response.ok) { setError(result.error ?? "Unable to update discount."); return; }
+            setMessage("Discount definition updated. Previously applied amounts are unchanged."); setEditingId(null); await load();
+        } catch { setError("Unable to update discount."); }
+        finally { setSavingEdit(false); }
+    }
+
+    async function deactivate(item: Discount) {
+        if (deactivatingId) return;
+        if (!window.confirm(`Deactivate ${item.name}? Existing applications and their history will remain unchanged.`)) return;
+        setDeactivatingId(item.id);
+        setError(null);
+        setMessage(null);
+        try {
+            const response = await fetch(`/api/fees/discounts/${item.id}`, { method: "POST" });
+            const result = await response.json();
+            if (!response.ok) { setError(result.error ?? "Unable to deactivate discount."); return; }
+            setMessage("Discount definition deactivated. Existing applications and history were preserved.");
+            await load();
+        } catch {
+            setError("Unable to deactivate discount.");
+        } finally {
+            setDeactivatingId(null);
+        }
+    }
+
     function overrideAmount(): number | null {
         if (overrideInput.trim() === "") return null;
         const parsed = Number(overrideInput.trim());
@@ -157,7 +196,7 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
             classGroupId: audience === "Class" ? classId : null,
             studentIds,
             amountOverride,
-            idempotencyKey: `${definitionId}:${setup.currentSession?.id ?? "session-missing"}:${termId || "session-wide"}:${audience}:${levelId}:${classId}:${structureId}:${selectedStudentId}:${amountOverride ?? "default"}`
+            idempotencyKey: `${definitionId}:${setup.currentSession?.id ?? "session-missing"}:${termId || "session-wide"}:${audience}:${levelId}:${classId}:${structureId}:${selectedStudentId}:${amountOverride ?? "default"}:${crypto.randomUUID()}`
         };
     }
 
@@ -246,7 +285,14 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
                 <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{definitionsError}</div>
             ) : discounts.length === 0 ? (
                 <p className="mt-4 text-sm text-muted-foreground">No discounts have been defined.</p>
-            ) : discounts.map(item => <div className="flex items-center justify-between gap-4 border-b py-3 last:border-b-0" key={item.id}><div><p className="font-medium">{item.name}{!item.isActive ? <span className="ml-2 text-xs uppercase tracking-wide text-muted-foreground">Inactive</span> : null}</p><p className="text-sm text-muted-foreground">{item.description ?? "Fixed amount"}</p></div><span className="font-medium">{item.defaultAmount.toLocaleString()}</span></div>)}
+            ) : discounts.map(item => <div className="border-b py-3 last:border-b-0" key={item.id}>
+                {editingId === item.id ? <div className="grid gap-2 sm:grid-cols-2">
+                    <input aria-label="Edit discount name" className={inputClass} value={editingName} onChange={event => setEditingName(event.target.value)} />
+                    <input aria-label="Edit fixed amount" className={inputClass} inputMode="decimal" value={editingAmount} onChange={event => setEditingAmount(event.target.value)} />
+                    <input aria-label="Edit discount description" className={inputClass} value={editingDescription} onChange={event => setEditingDescription(event.target.value)} />
+                    <div className="flex flex-wrap gap-2"><button type="button" className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" onClick={() => confirmingEdit ? void saveEdit(item) : setConfirmingEdit(true)} disabled={savingEdit}>{savingEdit ? "Saving…" : confirmingEdit ? "Confirm discount update" : "Save changes"}</button><button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { setEditingId(null); setConfirmingEdit(false); }}>Cancel</button></div>{confirmingEdit && <p role="alert" className="text-sm text-amber-800 sm:col-span-2">Confirm updating {item.name} to {Number(editingAmount).toLocaleString()}. Existing applied discounts will remain unchanged.</p>}
+                </div> : <div className="flex items-center justify-between gap-4"><div><p className="font-medium">{item.name}{!item.isActive ? <span className="ml-2 text-xs uppercase tracking-wide text-muted-foreground">Inactive</span> : null}</p><p className="text-sm text-muted-foreground">{item.description ?? "Fixed amount"}</p></div><div className="flex items-center gap-3"><span className="font-medium">{item.defaultAmount.toLocaleString()}</span>{canConfigure && item.isActive && <><Button variant="outline" onClick={() => { setEditingId(item.id); setEditingName(item.name); setEditingDescription(item.description ?? ""); setEditingAmount(String(item.defaultAmount)); }}>Edit</Button><Button variant="outline" disabled={deactivatingId !== null} onClick={() => void deactivate(item)}>{deactivatingId === item.id ? "Deactivating…" : "Deactivate"}</Button></>}</div></div>}
+            </div>)}
         </section>
 
         <section className="space-y-6">

@@ -2,13 +2,14 @@
  * Shared formatting and palette helpers for the fees dashboard.
  *
  * Keeps the naira formatting consistent with the rest of the fees
- * workspace (Intl, en-NG, NGN, maximumFractionDigits: 0).
+ * workspace (Intl, en-NG, NGN), preserving stored kobo to two decimals.
  */
 export function formatCurrencyShared(value: number) {
   return new Intl.NumberFormat("en-NG", {
     style: "currency",
     currency: "NGN",
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 

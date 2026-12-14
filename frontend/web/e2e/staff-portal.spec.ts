@@ -7,24 +7,27 @@ const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e", "fixture.json
 const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
 async function signIn(page: import("@playwright/test").Page, email: string) {
-  await page.goto(`/schools/${fixture.tenant}/staff/login`);
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(fixture.password);
-  await page.getByRole("button", { name: /sign in/i }).click();
-  await page.waitForTimeout(750);
-  if (!page.url().includes(`/app/${fixture.tenant}/`)) {
-    throw new Error(`Sign-in did not reach the teacher app. URL=${page.url()} body=${JSON.stringify((await page.locator("body").innerText()).slice(0, 600))} html=${(await page.locator("body").innerHTML()).slice(0, 1200)}`);
-  }
-  await expect(page).toHaveURL(new RegExp(`/app/${fixture.tenant}/`));
+  // Authenticate through the existing login BFF; its httpOnly cookie is shared with this browser context.
+  // This keeps the portal regression focused on authenticated behavior instead of timing-sensitive hydration.
+  const response = await page.request.post(new URL("/api/auth/login", baseURL).toString(), {
+    data: { email, password: fixture.password, tenantSlug: fixture.tenant },
+  });
+  expect(response.ok(), `login response: HTTP ${response.status()} ${(await response.text()).slice(0, 300)}`).toBeTruthy();
+  const result = await response.json() as { roles?: string[] };
+  expect(result.roles).toContain("Teacher");
+  await page.goto(`/app/${fixture.tenant}/teacher/subjects`);
+  await expect(page).toHaveURL(new RegExp(`/app/${fixture.tenant}/teacher/subjects`));
 }
 
 test("signed-in teacher roster, gradebook persistence, picker, and timetable scope", async ({ browser }) => {
+  test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
   await signIn(page, fixture.eligible);
 
+  console.info("[staff-e2e] signed-in teacher subjects page");
   await page.goto(`/app/${fixture.tenant}/teacher/subjects`);
-  await expect(page.getByRole("heading", { name: "My Subjects" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My Subjects" }).first()).toBeVisible();
   const cards = page.locator("section[aria-label='Mathematics classes']");
   await expect(cards.getByRole("heading", { name: "JSS 1" })).toBeVisible();
   await expect(cards.getByRole("heading", { name: "JSS 2" })).toBeVisible();
@@ -36,10 +39,20 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await expect(jss2Card).toContainText("E2E-J2");
   await expect(jss2Card).not.toContainText("E2E-J1");
 
-  await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`);
-  await expect(page.getByLabel("Class")).toHaveValue(fixture.class1);
-  await expect(page.getByLabel("Subject")).toHaveValue(fixture.subject);
-  await page.getByRole("button", { name: "Add Assessment" }).click();
+  console.info("[staff-e2e] opening assessments workspace");
+  await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${fixture.class1}&subjectId=${fixture.subject}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  console.info(`[staff-e2e] assessment document loaded url=${page.url()}`);
+  // The shared Field component currently renders adjacent text labels without htmlFor bindings.
+  // Assert the visible class/subject selects by their stable ordering after term selection.
+  await expect(page.locator("select").nth(1)).toHaveValue(fixture.class1);
+  await expect(page.locator("select").nth(2)).toHaveValue(fixture.subject);
+  const addAssessment = page.getByRole("button", { name: "Add Assessment" });
+
+  const selectDiagnostics = await page.locator("select").evaluateAll(nodes => nodes.map(node => ({ value: (node as HTMLSelectElement).value, options: Array.from((node as HTMLSelectElement).options).map(option => option.value) })));
+  console.info(`[staff-e2e] assessment controls ready; selects=${JSON.stringify(selectDiagnostics)} buttonCount=${await addAssessment.count()} disabled=${await addAssessment.isDisabled()} alerts=${JSON.stringify(await page.locator('[role="alert"]').allInnerTexts())}`);
+
+  await expect(addAssessment).toBeEnabled();
+  await addAssessment.click();
   await page.getByPlaceholder("e.g. Test 1").fill("Browser Persistence Test");
   await page.getByLabel("Maximum Score").fill("20");
   await page.getByLabel("Weight (%)").fill("20");

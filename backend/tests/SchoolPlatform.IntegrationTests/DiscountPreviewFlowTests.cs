@@ -96,6 +96,27 @@ public sealed class DiscountPreviewFlowTests
         Assert.Equal(1, await database.DiscountApplications.CountAsync(x => x.TenantId == tenant.Id));
         Assert.Equal(1, await database.StudentDiscountAssignments.CountAsync(x => x.TenantId == tenant.Id));
         Assert.Equal(1, await database.DiscountApplications.CountAsync(x => x.TenantId == tenant.Id && x.IdempotencyKey == "preview-flow-key-1"));
+
+        // Adjusting one assignment creates a replacement and retains the original audit entry.
+        await finance.AdjustStudentDiscountAsync(assignment.Id, new AdjustStudentDiscountRequest(30000m, "Approved increase"));
+        var afterIncrease = await feesService.GetStudentAccountAsync(studentA.Id, term.Id);
+        Assert.Equal(30000m, afterIncrease.Discounts);
+        Assert.Equal(120000m, afterIncrease.OutstandingBalance);
+        Assert.Equal(FinanceRecordStatus.Reversed, assignment.Status);
+        var replacement = await database.StudentDiscountAssignments.SingleAsync(x => x.TenantId == tenant.Id && x.StudentId == studentA.Id && x.Status == FinanceRecordStatus.Active);
+        Assert.Equal(30000m, replacement.AppliedAmount);
+        Assert.Contains(await database.AuditLogs.Where(x => x.TenantId == tenant.Id && x.EntityId == assignment.Id).Select(x => x.NewValuesJson).ToListAsync(), x => x!.Contains("Approved increase"));
+
+        await finance.ReverseStudentDiscountAsync(replacement.Id, "Family request");
+        var afterCancellation = await feesService.GetStudentAccountAsync(studentA.Id, term.Id);
+        Assert.Equal(0m, afterCancellation.Discounts);
+        Assert.Equal(150000m, afterCancellation.OutstandingBalance);
+        Assert.Contains(afterCancellation.DiscountsApplied!, x => x.Id == replacement.Id && x.IsReversed && x.Reason == "Family request");
+
+        // A fresh application key permits an intentional reapplication after cancellation.
+        var reapplied = await finance.ApplyDiscountAsync(request with { IdempotencyKey = "preview-flow-reapply" });
+        Assert.Equal(20000m, reapplied.TotalAmount);
+        Assert.Equal(20000m, (await feesService.GetStudentAccountAsync(studentA.Id, term.Id)).Discounts);
     }
 
     private static Student NewStudent(Guid tenantId, string admissionNumber, string firstName) =>

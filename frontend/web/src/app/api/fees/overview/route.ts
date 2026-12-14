@@ -10,10 +10,8 @@ export async function GET(
   const url =
     new URL(request.url);
 
-  const academicTermId =
-    url.searchParams.get(
-      "academicTermId"
-    );
+  const academicSessionId = url.searchParams.get("academicSessionId");
+  const academicTermId = url.searchParams.get("academicTermId");
 
   if (!academicTermId) {
     return NextResponse.json(
@@ -29,9 +27,7 @@ export async function GET(
 
   const response =
     await authenticatedBackendFetch(
-      `/api/fees/overview?academicTermId=${encodeURIComponent(
-        academicTermId
-      )}`
+      `/api/fees/overview?${academicSessionId ? `academicSessionId=${encodeURIComponent(academicSessionId)}&` : ""}academicTermId=${encodeURIComponent(academicTermId)}`
     );
 
   if (!response) {
