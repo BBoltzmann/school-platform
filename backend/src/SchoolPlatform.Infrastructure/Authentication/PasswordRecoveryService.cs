@@ -288,6 +288,9 @@ public sealed class PasswordRecoveryService(
             catch (Exception exception) when (IsSerializableAbort(exception))
             {
                 await transaction.RollbackAsync(cancellationToken);
+                // Rollback restores PostgreSQL, not EF identity resolution. Discard
+                // aborted token/user mutations before reading the next snapshot.
+                database.ChangeTracker.Clear();
                 if (attempt == 9) return null;
             }
         }
