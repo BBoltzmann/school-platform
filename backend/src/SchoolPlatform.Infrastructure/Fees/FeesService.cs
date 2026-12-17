@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Application.Fees;
 using SchoolPlatform.Domain.Fees;
+using SchoolPlatform.Domain.Audit;
 using SchoolPlatform.Infrastructure.Persistence;
 
 namespace SchoolPlatform.Infrastructure.Fees;
@@ -719,6 +720,11 @@ public sealed class FeesService : IFeesService
             .Distinct()
             .ToListAsync(cancellationToken)).ToHashSet();
 
+        var cancelledIds = (await _database.AuditLogs.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.EntityId.HasValue && chargeIds.Contains(x.EntityId.Value) &&
+                (x.Action == "finance.charge.voided" || x.Action == "finance.charge.waived"))
+            .Select(x => x.EntityId!.Value).ToListAsync(cancellationToken)).ToHashSet();
+
         var created = 0;
         var retained = 0;
         var deactivated = 0;
@@ -773,6 +779,7 @@ public sealed class FeesService : IFeesService
                 var provenanceKey = (studentId, FeeStructureLineId: line.Id);
                 if (chargesByKey.TryGetValue(provenanceKey, out var historicalCharge))
                 {
+                    if (cancelledIds.Contains(historicalCharge.Id)) continue;
                     if (historicalCharge.AmountPaid == 0m && !allocatedChargeIds.Contains(historicalCharge.Id))
                     {
                         historicalCharge.Reactivate();
@@ -997,6 +1004,8 @@ public sealed class FeesService : IFeesService
                 x.FeeStructure.AcademicTermId == request.AcademicTermId &&
                 x.FeeStructure.IsActive && !x.IsRequired, cancellationToken)
             ?? throw new InvalidOperationException("Optional fee component was not found.");
+        if (!await _database.Students.AnyAsync(x => x.TenantId == tenantId && x.Id == studentId && x.IsActive, cancellationToken))
+            throw new InvalidOperationException("Only active students can receive optional charges.");
         var assigned = await _database.FeeStructureStudentAssignments.AnyAsync(x =>
             x.TenantId == tenantId && x.FeeStructureId == line.FeeStructureId && x.StudentId == studentId, cancellationToken);
         if (!assigned) throw new InvalidOperationException("Student is not explicitly assigned to this fee structure.");
@@ -1005,6 +1014,11 @@ public sealed class FeesService : IFeesService
             x.FeeStructureLineId == line.Id, cancellationToken);
         if (existing is not null)
         {
+            if (existing.IsActive)
+                throw new InvalidOperationException("This component has already been added. Use the audited correction action to change it.");
+            if (await _database.AuditLogs.AnyAsync(x => x.TenantId == tenantId && x.EntityId == existing.Id &&
+                (x.Action == "finance.charge.voided" || x.Action == "finance.charge.waived"), cancellationToken))
+                throw new InvalidOperationException("This charge was cancelled and cannot be reactivated.");
             if (existing.AmountPaid > 0 || await HasActivePaymentAllocationAsync(existing.Id, cancellationToken))
                 throw new InvalidOperationException("This optional component has an active payment allocation.");
             existing.UpdateAmount(request.Amount);
@@ -1022,28 +1036,52 @@ public sealed class FeesService : IFeesService
         Guid studentId,
         Guid chargeId,
         UpdateOptionalFeeChargeRequest request,
+        Guid? actorId,
         CancellationToken cancellationToken = default)
     {
-        var tenantId = _tenantContext.TenantId;
-        var charge = await _database.StudentFeeCharges
-            .Include(x => x.FeeItem)
-            .SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == chargeId && x.StudentId == studentId && x.IsActive && x.FeeStructureLineId.HasValue, cancellationToken)
-            ?? throw new InvalidOperationException("Optional fee charge was not found.");
-        var line = await _database.FeeStructureLines.AsNoTracking().Include(x => x.FeeStructure).SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == charge.FeeStructureLineId && !x.IsRequired && x.FeeStructure.IsActive, cancellationToken)
-            ?? throw new InvalidOperationException("Only optional structure charges can be edited.");
-        if (await _database.FeePaymentAllocations.AnyAsync(x => x.TenantId == tenantId && x.StudentFeeChargeId == chargeId, cancellationToken) || charge.AmountPaid > 0)
+        var reason = request.Reason?.Trim();
+        if (string.IsNullOrEmpty(reason) || reason.Length > 500)
+            throw new InvalidOperationException("Enter a correction reason of at most 500 characters.");
+        var action = request.Action switch
         {
+            "Adjust" => "finance.charge.adjusted",
+            "Waive" => "finance.charge.waived",
+            "Void" => "finance.charge.voided",
+            _ => throw new InvalidOperationException("Unsupported charge correction.")
+        };
+        var tenantId = _tenantContext.TenantId;
+        var charge = await _database.StudentFeeCharges.Include(x => x.FeeItem)
+            .SingleOrDefaultAsync(x => x.TenantId == tenantId && x.StudentId == studentId && x.Id == chargeId && x.IsActive, cancellationToken)
+            ?? throw new InvalidOperationException("Active charge was not found for this student.");
+        if (request.ExpectedAmount != charge.Amount)
+            throw new InvalidOperationException("The charge has changed. Reload the account before correcting it.");
+
+        var before = new { charge.Amount, charge.AmountPaid, charge.IsActive };
+        if (request.Action == "Adjust")
+        {
+            if (request.Amount == charge.Amount || decimal.Round(request.Amount, 2) != request.Amount || request.Amount >= 10_000_000_000_000_000m)
+                throw new InvalidOperationException("Enter a different valid charge amount with at most two decimal places.");
             charge.UpdateAmount(request.Amount);
         }
         else
         {
-            charge.UpdateAmount(request.Amount);
+            if (charge.AmountPaid > 0 || await HasActivePaymentAllocationAsync(charge.Id, cancellationToken))
+                throw new InvalidOperationException("Allocated payments must be preserved. Only the unpaid portion may be adjusted.");
+            charge.Deactivate();
         }
-        await _database.SaveChangesAsync(cancellationToken);
-        var structureName = charge.FeeStructureId.HasValue
-            ? await _database.FeeStructures.Where(x => x.TenantId == tenantId && x.Id == charge.FeeStructureId).Select(x => x.Name).SingleOrDefaultAsync(cancellationToken)
-            : null;
-        return ToChargeResult(charge, charge.FeeItem.Name, structureName);
+
+        _database.AuditLogs.Add(new AuditLog(tenantId, actorId, action, nameof(StudentFeeCharge), charge.Id,
+            JsonSerializer.Serialize(before), JsonSerializer.Serialize(new
+            {
+                charge.StudentId, charge.AcademicSessionId, charge.AcademicTermId,
+                charge.Amount, charge.AmountPaid, charge.IsActive, Reason = reason
+            })));
+        try { await _database.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new InvalidOperationException("The charge or its payments changed. Reload the account before correcting it.");
+        }
+        return ToChargeResult(charge, charge.FeeItem.Name, null);
     }
 
     public async Task RemoveStudentChargeAsync(
@@ -1086,6 +1124,12 @@ public sealed class FeesService : IFeesService
     {
         var tenantId =
             _tenantContext.TenantId;
+
+        var sessionId = await _database.AcademicTerms.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.Id == academicTermId)
+            .Select(x => (Guid?)x.AcademicSessionId)
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new InvalidOperationException("Academic term was not found for this school.");
 
         var student =
             await _database.Students
@@ -1202,7 +1246,7 @@ public sealed class FeesService : IFeesService
 
         var discountsApplied = await _database.StudentDiscountAssignments
             .AsNoTracking()
-            .Where(x => x.TenantId == tenantId && x.StudentId == studentId && (x.AcademicTermId == academicTermId || x.AcademicTermId == null))
+            .Where(x => x.TenantId == tenantId && x.StudentId == studentId && x.AcademicSessionId == sessionId && (x.AcademicTermId == academicTermId || x.AcademicTermId == null))
             .OrderBy(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
         var discountDefinitionIds = discountsApplied.Select(x => x.DiscountDefinitionId).Distinct().ToArray();
@@ -1219,9 +1263,28 @@ public sealed class FeesService : IFeesService
             .ToDictionary(group => group.Key, group => group.Select(x => ReadDiscountReason(x.NewValuesJson)).LastOrDefault(reason => reason is not null));
         var adjustments = await _database.StudentFeeAdjustments
             .AsNoTracking()
-            .Where(x => x.TenantId == tenantId && x.StudentId == studentId && (x.AcademicTermId == academicTermId || x.AcademicTermId == null))
+            .Where(x => x.TenantId == tenantId && x.StudentId == studentId && x.AcademicSessionId == sessionId && (x.AcademicTermId == academicTermId || x.AcademicTermId == null))
             .OrderBy(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
+        // Include inactive charges: a waiver or void must remain visible in history.
+        var accountCharges = _database.StudentFeeCharges.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.StudentId == studentId && x.AcademicTermId == academicTermId);
+        var correctionRows = await (from entry in _database.AuditLogs.AsNoTracking()
+            join charge in accountCharges on entry.EntityId equals (Guid?)charge.Id
+            where entry.TenantId == tenantId && entry.EntityType == nameof(StudentFeeCharge) &&
+                (entry.Action == "finance.charge.adjusted" || entry.Action == "finance.charge.waived" || entry.Action == "finance.charge.voided")
+            orderby entry.CreatedAtUtc descending, entry.Id
+            select new { entry.Id, ChargeId = charge.Id, charge.Description, entry.Action, entry.UserId, entry.CreatedAtUtc, entry.OldValuesJson, entry.NewValuesJson })
+            .ToListAsync(cancellationToken);
+        var corrections = correctionRows.Select(row =>
+        {
+            using var before = JsonDocument.Parse(row.OldValuesJson!);
+            using var after = JsonDocument.Parse(row.NewValuesJson!);
+            return new StudentFeeChargeCorrectionResult(row.Id, row.ChargeId, row.Description, row.Action,
+                row.UserId, row.CreatedAtUtc, after.RootElement.GetProperty("Reason").GetString(),
+                before.RootElement.GetProperty("Amount").GetDecimal(),
+                after.RootElement.GetProperty("IsActive").GetBoolean() ? after.RootElement.GetProperty("Amount").GetDecimal() : 0m);
+        }).ToList();
         var activeDiscountTotal = discountsApplied.Where(x => x.Status == FinanceRecordStatus.Active).Sum(x => x.AppliedAmount);
         var debitAdjustments = adjustments.Where(x => x.Status == FinanceRecordStatus.Active && (x.Type is FinancialAdjustmentType.OpeningDebit or FinancialAdjustmentType.ManualDebit or FinancialAdjustmentType.CarryForwardDebit or FinancialAdjustmentType.CarryForwardTransferOutDebit)).Sum(x => x.Amount);
         var creditAdjustments = adjustments.Where(x => x.Status == FinanceRecordStatus.Active && (x.Type is FinancialAdjustmentType.OpeningCredit or FinancialAdjustmentType.ManualCredit or FinancialAdjustmentType.CarryForwardCredit or FinancialAdjustmentType.CarryForwardTransferOutCredit)).Sum(x => x.Amount);
@@ -1305,7 +1368,7 @@ public sealed class FeesService : IFeesService
             unallocatedCredit,
             adjustments.Select(x => new StudentFeeAdjustmentResult(x.Id, x.Type.ToString(), x.Amount, x.Description, x.Reason, x.Status == FinanceRecordStatus.Reversed, x.CreatedAtUtc)).ToList(),
             discountsApplied.Select(x => new StudentDiscountResult(x.Id, x.DiscountApplicationId, discountNames.GetValueOrDefault(x.DiscountDefinitionId) ?? "Discount", x.AppliedAmount, x.Status == FinanceRecordStatus.Reversed, x.CreatedAtUtc, discountReasons.GetValueOrDefault(x.Id))).ToList(),
-            ledger.OrderBy(x => x.OccurredAtUtc).ToList());
+            ledger.OrderBy(x => x.OccurredAtUtc).ToList(), corrections);
     }
 
     public async Task<FeePaymentResult> RecordPaymentAsync(
@@ -1571,7 +1634,12 @@ public sealed class FeesService : IFeesService
             })
             .ToListAsync(cancellationToken);
 
-        var studentIds = charges.Select(x => x.StudentId).Distinct().ToArray();
+        var adjustments = await _database.StudentFeeAdjustments.AsNoTracking().Where(x => x.TenantId == tenantId && x.AcademicSessionId == sessionId && (x.AcademicTermId == academicTermId || x.AcademicTermId == null) && x.Status == FinanceRecordStatus.Active).ToListAsync(cancellationToken);
+        var studentIds = charges.Select(x => x.StudentId).Union(adjustments.Select(x => x.StudentId)).ToArray();
+        var students = await _database.Students.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && studentIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.AdmissionNumber, Name = x.FirstName + " " + x.LastName })
+            .ToListAsync(cancellationToken);
         var classes = await _database.StudentEnrollments
             .AsNoTracking()
             .Where(x =>
@@ -1589,18 +1657,17 @@ public sealed class FeesService : IFeesService
             .GroupBy(x => x.StudentId)
             .ToDictionary(x => x.Key, x => x.Select(v => v.ClassName).FirstOrDefault());
 
-        var grouped = charges.GroupBy(x => new { x.StudentId, x.AdmissionNumber, x.StudentName }).ToList();
-        var ids = grouped.Select(x => x.Key.StudentId).ToArray();
-        var discounts = await _database.StudentDiscountAssignments.AsNoTracking().Where(x => x.TenantId == tenantId && ids.Contains(x.StudentId) && (x.AcademicTermId == academicTermId || x.AcademicTermId == null) && x.Status == FinanceRecordStatus.Active).GroupBy(x => x.StudentId).ToDictionaryAsync(x => x.Key, x => x.Sum(v => v.AppliedAmount), cancellationToken);
-        var adjustments = await _database.StudentFeeAdjustments.AsNoTracking().Where(x => x.TenantId == tenantId && ids.Contains(x.StudentId) && (x.AcademicTermId == academicTermId || x.AcademicTermId == null) && x.Status == FinanceRecordStatus.Active).ToListAsync(cancellationToken);
-        var payments = await _database.FeePayments.AsNoTracking().Include(x => x.Allocations).Where(x => x.TenantId == tenantId && ids.Contains(x.StudentId) && x.AcademicTermId == academicTermId && !x.IsReversed).ToListAsync(cancellationToken);
-        return grouped
-            .Select(group => {
-                var debit = adjustments.Where(x => x.StudentId == group.Key.StudentId && x.Type is FinancialAdjustmentType.OpeningDebit or FinancialAdjustmentType.ManualDebit or FinancialAdjustmentType.CarryForwardDebit or FinancialAdjustmentType.CarryForwardTransferOutDebit).Sum(x => x.Amount);
-                var credit = adjustments.Where(x => x.StudentId == group.Key.StudentId && x.Type is FinancialAdjustmentType.OpeningCredit or FinancialAdjustmentType.ManualCredit or FinancialAdjustmentType.CarryForwardCredit or FinancialAdjustmentType.CarryForwardTransferOutCredit).Sum(x => x.Amount);
-                var unallocated = payments.Where(x => x.StudentId == group.Key.StudentId).Sum(x => Math.Max(0m, x.Amount - x.Allocations.Sum(a => a.Amount)));
-                var balance = group.Sum(x => x.Amount - x.AmountPaid) - discounts.GetValueOrDefault(group.Key.StudentId) + debit - credit - unallocated;
-                return new OutstandingStudentResult(group.Key.StudentId, group.Key.AdmissionNumber, group.Key.StudentName, group.Sum(x => x.Amount), group.Sum(x => x.AmountPaid), Math.Max(balance, 0m), classByStudent.GetValueOrDefault(group.Key.StudentId));
+        var grouped = charges.ToLookup(x => x.StudentId);
+        var discounts = await _database.StudentDiscountAssignments.AsNoTracking().Where(x => x.TenantId == tenantId && x.AcademicSessionId == sessionId && studentIds.Contains(x.StudentId) && (x.AcademicTermId == academicTermId || x.AcademicTermId == null) && x.Status == FinanceRecordStatus.Active).GroupBy(x => x.StudentId).ToDictionaryAsync(x => x.Key, x => x.Sum(v => v.AppliedAmount), cancellationToken);
+        var payments = await _database.FeePayments.AsNoTracking().Include(x => x.Allocations).Where(x => x.TenantId == tenantId && studentIds.Contains(x.StudentId) && x.AcademicTermId == academicTermId && !x.IsReversed).ToListAsync(cancellationToken);
+        return students
+            .Select(student => {
+                var group = grouped[student.Id];
+                var debit = adjustments.Where(x => x.StudentId == student.Id && x.Type is FinancialAdjustmentType.OpeningDebit or FinancialAdjustmentType.ManualDebit or FinancialAdjustmentType.CarryForwardDebit or FinancialAdjustmentType.CarryForwardTransferOutDebit).Sum(x => x.Amount);
+                var credit = adjustments.Where(x => x.StudentId == student.Id && x.Type is FinancialAdjustmentType.OpeningCredit or FinancialAdjustmentType.ManualCredit or FinancialAdjustmentType.CarryForwardCredit or FinancialAdjustmentType.CarryForwardTransferOutCredit).Sum(x => x.Amount);
+                var unallocated = payments.Where(x => x.StudentId == student.Id).Sum(x => Math.Max(0m, x.Amount - x.Allocations.Sum(a => a.Amount)));
+                var balance = group.Sum(x => x.Amount - x.AmountPaid) - discounts.GetValueOrDefault(student.Id) + debit - credit - unallocated;
+                return new OutstandingStudentResult(student.Id, student.AdmissionNumber, student.Name, group.Sum(x => x.Amount), group.Sum(x => x.AmountPaid), Math.Max(balance, 0m), classByStudent.GetValueOrDefault(student.Id));
             })
             .Where(x => x.OutstandingBalance > 0)
             .OrderByDescending(x => x.OutstandingBalance)
@@ -1694,7 +1761,6 @@ public sealed class FeesService : IFeesService
             charges.Sum(x =>
                 x.AmountPaid);
 
-        var studentIdsInTerm = charges.Select(x => x.StudentId).Distinct().ToArray();
         var activePayments =
             await _database.FeePayments
                 .AsNoTracking()
@@ -1719,46 +1785,49 @@ public sealed class FeesService : IFeesService
             .AsNoTracking()
             .Where(x => x.TenantId == tenantId && activePaymentIds.Contains(x.FeePaymentId))
             .GroupBy(x => x.FeePaymentId)
-            .Select(group => new { PaymentId = group.Key, Amount = group.Sum(x => x.Amount) })
+            .Select(group => new { PaymentId = studentId, Amount = group.Sum(x => x.Amount) })
             .ToDictionaryAsync(x => x.PaymentId, x => x.Amount, cancellationToken);
         var unallocatedByStudent = activePayments
             .GroupBy(x => x.StudentId)
             .ToDictionary(
-                group => group.Key,
+                group => studentId,
                 group => group.Sum(payment => Math.Max(payment.Amount - allocatedByPayment.GetValueOrDefault(payment.Id), 0m)));
 
         var discountsByStudent = await _database.StudentDiscountAssignments
             .AsNoTracking()
-            .Where(x => x.TenantId == tenantId && studentIdsInTerm.Contains(x.StudentId) &&
+            .Where(x => x.TenantId == tenantId && x.AcademicSessionId == academicSessionId &&
                         (x.AcademicTermId == academicTermId || x.AcademicTermId == null) &&
                         x.Status == FinanceRecordStatus.Active)
             .GroupBy(x => x.StudentId)
-            .ToDictionaryAsync(group => group.Key, group => group.Sum(x => x.AppliedAmount), cancellationToken);
+            .ToDictionaryAsync(group => studentId, group => group.Sum(x => x.AppliedAmount), cancellationToken);
         var adjustments = await _database.StudentFeeAdjustments
             .AsNoTracking()
-            .Where(x => x.TenantId == tenantId && studentIdsInTerm.Contains(x.StudentId) &&
+            .Where(x => x.TenantId == tenantId && x.AcademicSessionId == academicSessionId &&
                         (x.AcademicTermId == academicTermId || x.AcademicTermId == null) &&
                         x.Status == FinanceRecordStatus.Active)
             .ToListAsync(cancellationToken);
 
-        var balancesByStudent = charges
-            .GroupBy(x => x.StudentId)
-            .Select(group =>
+        var chargesByStudent = charges.ToLookup(x => x.StudentId);
+        var adjustmentsByStudent = adjustments.ToLookup(x => x.StudentId);
+        var balancesByStudent = chargesByStudent.Select(x => x.Key)
+            .Union(adjustmentsByStudent.Select(x => x.Key))
+            .Select(studentId =>
             {
-                var studentAdjustments = adjustments.Where(x => x.StudentId == group.Key).ToList();
+                var group = chargesByStudent[studentId];
+                var studentAdjustments = adjustmentsByStudent[studentId];
                 var debit = studentAdjustments.Where(x => x.Type is FinancialAdjustmentType.OpeningDebit or FinancialAdjustmentType.ManualDebit or FinancialAdjustmentType.CarryForwardDebit or FinancialAdjustmentType.CarryForwardTransferOutDebit).Sum(x => x.Amount);
                 var credit = studentAdjustments.Where(x => x.Type is FinancialAdjustmentType.OpeningCredit or FinancialAdjustmentType.ManualCredit or FinancialAdjustmentType.CarryForwardCredit or FinancialAdjustmentType.CarryForwardTransferOutCredit).Sum(x => x.Amount);
                 return new
                 {
-                    StudentId = group.Key,
+                    StudentId = studentId,
                     Total = group.Sum(x => x.Amount),
                     Paid = group.Sum(x => x.AmountPaid),
-                    Discount = discountsByStudent.GetValueOrDefault(group.Key),
+                    Discount = discountsByStudent.GetValueOrDefault(studentId),
                     Debit = debit,
                     Credit = credit,
-                    NetCharges = group.Sum(x => x.Amount) - discountsByStudent.GetValueOrDefault(group.Key) + debit - credit,
-                    Unallocated = unallocatedByStudent.GetValueOrDefault(group.Key),
-                    Balance = group.Sum(x => x.Amount - x.AmountPaid) - discountsByStudent.GetValueOrDefault(group.Key) + debit - credit - unallocatedByStudent.GetValueOrDefault(group.Key)
+                    NetCharges = group.Sum(x => x.Amount) - discountsByStudent.GetValueOrDefault(studentId) + debit - credit,
+                    Unallocated = unallocatedByStudent.GetValueOrDefault(studentId),
+                    Balance = group.Sum(x => x.Amount - x.AmountPaid) - discountsByStudent.GetValueOrDefault(studentId) + debit - credit - unallocatedByStudent.GetValueOrDefault(studentId)
                 };
             })
             .ToList();

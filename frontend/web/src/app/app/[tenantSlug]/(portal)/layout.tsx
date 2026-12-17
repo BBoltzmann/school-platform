@@ -33,6 +33,7 @@ export default async function TenantLayout({
       tenantName={session.tenantName}
       email={session.email}
       roles={session.roles}
+      permissions={session.permissions}
       branding={session.tenantBranding}
     >
       {children}

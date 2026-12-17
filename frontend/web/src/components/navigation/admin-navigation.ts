@@ -27,16 +27,19 @@ export const adminNavigation = [
       {
         title: "Admissions",
         href: "admissions",
+        permission: "students.read",
         icon: UserRound,
       },
       {
         title: "Students",
         href: "students",
+        permission: "students.read",
         icon: Users,
       },
       {
         title: "Staff",
         href: "staff",
+        permission: "students.read",
         icon: GraduationCap,
       },
     ],
@@ -47,16 +50,19 @@ export const adminNavigation = [
       {
         title: "Academics",
         href: "academics",
+        permission: "academics.configure",
         icon: BookOpen,
       },
       {
         title: "Timetable",
         href: "timetable",
+        permission: "students.read",
         icon: CalendarClock,
       },
       {
         title: "Assessments",
         href: "assessments",
+        permission: "students.read",
         icon: ClipboardList,
       },
     ],
@@ -67,11 +73,13 @@ export const adminNavigation = [
       {
         title: "Finance",
         href: "finance",
+        permission: "finance.read",
         icon: WalletCards,
       },
       {
         title: "Fees Management",
         href: "fees-management",
+        permission: "finance.read",
         icon: FileText,
       },
     ],
@@ -82,16 +90,19 @@ export const adminNavigation = [
       {
         title: "Inventory",
         href: "inventory",
+        permission: "students.read",
         icon: Boxes,
       },
       {
         title: "Communication",
         href: "communication",
+        permission: "students.update",
         icon: Megaphone,
       },
       {
         title: "Transport",
         href: "transport",
+        permission: "students.update",
         icon: Bus,
       },
     ],
@@ -100,8 +111,9 @@ export const adminNavigation = [
     label: "REPORTS",
     items: [
       {
-        title: "Reports",
+        title: "Report Cards",
         href: "reports",
+        permission: "students.read",
         icon: BarChart3,
       },
     ],

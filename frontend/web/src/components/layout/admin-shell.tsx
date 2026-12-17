@@ -10,6 +10,7 @@ type AdminShellProps = {
   tenantName: string;
   email: string;
   roles: string[];
+  permissions: string[];
   branding: {
     motto?: string | null;
     logoDataUrl?: string | null;
@@ -26,6 +27,7 @@ export function AdminShell({
   tenantName,
   email,
   roles,
+  permissions,
   branding,
 }: AdminShellProps) {
   return (
@@ -35,12 +37,12 @@ export function AdminShell({
         tenantName={tenantName}
         email={email}
         role={roles[0] ?? "User"}
-        roles={roles}
+        roles={roles} permissions={permissions}
         logoDataUrl={branding.logoDataUrl}
         secondaryColor={branding.secondaryColor}
       />
 
-      <AdminSidebar tenantSlug={tenantSlug} roles={roles} />
+      <AdminSidebar tenantSlug={tenantSlug} roles={roles} permissions={permissions} />
 
       <main className="min-h-screen pt-16 lg:pl-64">
         <div className="mx-auto max-w-[1600px] px-5 py-8 sm:px-7 lg:px-10">

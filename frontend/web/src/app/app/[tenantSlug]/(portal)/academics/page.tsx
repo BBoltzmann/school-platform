@@ -320,7 +320,7 @@ export default async function AcademicsPage() {
         </section>
 
         {/* Classes */}
-        <section className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        <section id="class-offerings" className="scroll-mt-24 overflow-hidden rounded-xl border bg-card shadow-sm">
           <div className="flex items-center justify-between gap-4 border-b px-5 py-5">
             <SectionTitle
               icon={

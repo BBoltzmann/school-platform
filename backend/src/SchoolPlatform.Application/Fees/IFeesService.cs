@@ -71,6 +71,7 @@ public interface IFeesService
         Guid studentId,
         Guid chargeId,
         UpdateOptionalFeeChargeRequest request,
+        Guid? actorId,
         CancellationToken cancellationToken = default);
 
     Task RemoveStudentChargeAsync(
