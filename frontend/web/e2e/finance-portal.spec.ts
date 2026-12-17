@@ -979,6 +979,9 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
     try { return [inflateSync(Buffer.from(m[1], "latin1")).toString("latin1")]; } catch { return []; }
   }).join("\n");
   const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m => Buffer.from(m[1], "hex").toString("latin1")).join("\n");
+  console.log(`[finance-e2e] fictional report diagnostics ${JSON.stringify({historyUnconfirmed:complete.historyUnconfirmed,
+    hasUnresolvedElectives:complete.hasUnresolvedElectives, unmatchedCount:complete.unmatchedRecordedSubjects?.length,
+    subjectNames:complete.subjects.map((s:{subjectName:string})=>s.subjectName), printed:text.split("\n")})}`);
   for (const subject of subjects) expect(text).toContain(subject.name);
   for (const rating of Object.keys(ratings)) expect(text).toContain(rating);
   const printedValues = text.split("\n");
