@@ -546,7 +546,8 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   const note = "Synthetic report comment: demonstrates steady progress.";
   const initiallyLoaded = await (await page.request.get(preview)).json();
   const initialEdit = { comment: note, checkRevision: true, expectedTeacherRevision: initiallyLoaded.teacherRevision,
-    expectedDetailsRevision: initiallyLoaded.detailsRevision, details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:3}} };
+    expectedDetailsRevision: initiallyLoaded.detailsRevision, details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:5,"Verbal fluency":2}} };
+  expect((await page.request.put(preview, { data: {...initialEdit, details:{...initialEdit.details, ratings:{Neatness:6}}} })).status()).toBe(400);
   expect((await page.request.put(preview, { data: initialEdit })).status()).toBe(204);
   expect((await page.request.put(preview, { data: {...initialEdit, comment:"Stale teacher form", details:{schoolOpened:90,present:1,absent:0,ratings:{Neatness:1}}} })).status()).toBe(409);
   expect((await page.request.put(preview, { data: { comment:"Old client without revision" } })).status()).toBe(409);
@@ -560,9 +561,10 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   expect(report.teacherComment).toBe(note);
   expect(report.principalComment).toBe(principalNote);
   expect(report.present).toBe(98);
-  expect(report.ratings.Neatness).toBe(3);
+  expect(report.ratings.Neatness).toBe(5);
+  expect(report.ratings["Verbal fluency"]).toBe(2);
   const concurrent = { checkRevision:true, expectedTeacherRevision:report.teacherRevision, expectedDetailsRevision:report.detailsRevision,
-    details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:3}} };
+    details:{schoolOpened:100,present:98,absent:2,ratings:report.ratings} };
   const competing = await Promise.all([
     page.request.put(preview, {data:{...concurrent, comment:"First concurrent fictional observation"}}),
     page.request.put(preview, {data:{...concurrent, comment:"Second concurrent fictional observation"}}),
@@ -571,7 +573,8 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   const reloaded = await (await page.request.get(preview)).json();
   expect(["First concurrent fictional observation", "Second concurrent fictional observation"]).toContain(reloaded.teacherComment);
   expect(reloaded.principalComment).toBe(principalNote);
-  expect(reloaded.ratings.Neatness).toBe(3);
+  expect(reloaded.ratings.Neatness).toBe(5);
+  expect(reloaded.ratings["Verbal fluency"]).toBe(2);
   const scale = `/api/reports/terms/${term}/grade-scale`;
   const scaleRevision = reloaded.gradeRevision;
   expect((await page.request.put(scale,{data:{checkRevision:true,expectedRevision:scaleRevision,bands:[{minimum:50,grade:"A",description:"Invalid gap"}]}})).status()).toBe(400);

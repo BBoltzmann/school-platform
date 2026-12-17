@@ -44,6 +44,7 @@ type Report = {
   sessionName: string;
   academicTermId: string;
   academicTermName: string;
+  termEnds?: string | null;
   terms: { id: string; name: string }[];
   subjects: Subject[];
   totalSubjects: number;
@@ -311,7 +312,8 @@ export function StudentReportPreview({
             <Button variant="outline" onClick={() => void savePrincipalComment()} disabled={saving}>Save principal comment</Button>
           </div>}
           {report.canConfigureGradeScale && <details className="mt-3">
-            <summary className="cursor-pointer text-sm">Configure grade key for this term</summary>
+            <summary className="cursor-pointer text-sm">Configure school-wide grade key for this term</summary>
+            <p className="mt-2 text-xs text-muted-foreground">Changes apply to every class in this term. Check the school-approved cutoffs before saving.</p>
             <label className="mt-2 block text-sm" htmlFor="report-grade-key">One band per line: minimum percentage, grade, interpretation</label>
             <textarea id="report-grade-key" className="my-2 block w-full rounded border p-2" rows={5}
               value={gradeText} onChange={event=>setGradeText(event.target.value)} />
@@ -325,6 +327,7 @@ export function StudentReportPreview({
               <h2 className="mt-2 text-xl font-semibold">{report.studentName}</h2>
               <p className="text-sm">{report.admissionNumber} · {report.className} · {report.status}</p>
               <p className="mt-1 text-sm text-muted-foreground">{report.sessionName} · {report.academicTermName}</p>
+              <p className="text-sm">This term ends: {report.termEnds ?? "Not configured"}</p>
             </div>
             <div className="print:hidden">
               <label className="block text-xs font-medium" htmlFor="report-term">Academic term</label>
