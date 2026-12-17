@@ -72,28 +72,14 @@ public static class StudentReportPreviewEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
-        app.MapGet("/api/reports/classes/{classId:guid}/roster", async (Guid classId, Guid academicTermId,
+        // Keep the historical export roster intact. The separate active roster
+        // defines current class population and rank without rewriting history.
+        app.MapGet("/api/reports/classes/{classId:guid}/roster", (Guid classId, Guid academicTermId,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
-        {
-            if (!user.HasPermission("students.read")) return Results.Forbid();
-            var tid = tenant.TenantId;
-            if (!await db.ClassGroups.AnyAsync(x => x.TenantId == tid && x.Id == classId, ct)) return Results.NotFound();
-            var term = await db.AcademicTerms.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tid && x.Id == academicTermId && x.IsActive, ct);
-            if (term is null) return Results.NotFound();
-            var enrollments = await db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tid && x.Student.TenantId == tid &&
-                x.AcademicSessionId == term.AcademicSessionId).OrderBy(x => x.Student.LastName).ThenBy(x => x.Student.FirstName)
-                .ThenBy(x => x.Student.AdmissionNumber).Select(x => new { x.StudentId, x.ClassGroupId, x.EnrollmentDate, x.IsActive }).ToListAsync(ct);
-            var archivedPlacements = await SubjectOfferingHistory.ResolvePlacementsAsync(db, tid,
-                enrollments.Select(x => x.StudentId).Distinct().ToArray(), term.AcademicSessionId, term.EndDate, ct);
-            var ids = new List<Guid>();
-            foreach (var row in enrollments)
-            {
-                var archived = archivedPlacements.GetValueOrDefault(row.StudentId);
-                if (archived?.ClassId == classId || (archived is null && row.ClassGroupId == classId && row.EnrollmentDate <= term.EndDate && row.IsActive))
-                    ids.Add(row.StudentId);
-            }
-            return Results.Ok(ids.Distinct().ToArray());
-        }).RequireAuthorization();
+            GetClassRosterAsync(classId, academicTermId, false, db, tenant, user, ct)).RequireAuthorization();
+        app.MapGet("/api/reports/classes/{classId:guid}/active-roster", (Guid classId, Guid academicTermId,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+            GetClassRosterAsync(classId, academicTermId, true, db, tenant, user, ct)).RequireAuthorization();
 
         app.MapMethods("/api/students/{studentId:guid}/report-preview", ["GET", "PUT"], async (
             HttpRequest request,
@@ -644,6 +630,32 @@ public static class StudentReportPreviewEndpoints
                 reportKind = provisionalMidtermReady ? "ProvisionalMidtermDraft" : "TermToDateDraft"
             });
         }).RequireAuthorization();
+    }
+
+    private static async Task<IResult> GetClassRosterAsync(Guid classId, Guid academicTermId, bool activeOnly,
+        SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct)
+    {
+        if (!user.HasPermission("students.read")) return Results.Forbid();
+        var tid = tenant.TenantId;
+        if (!await db.ClassGroups.AnyAsync(x => x.TenantId == tid && x.Id == classId, ct)) return Results.NotFound();
+        var term = await db.AcademicTerms.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tid && x.Id == academicTermId && x.IsActive, ct);
+        if (term is null) return Results.NotFound();
+        var query = db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tid && x.Student.TenantId == tid &&
+            x.AcademicSessionId == term.AcademicSessionId);
+        if (activeOnly)
+            query = query.Where(x => x.Student.IsActive && x.Student.Status.Trim().ToLower() == "active");
+        var enrollments = await query.OrderBy(x => x.Student.LastName).ThenBy(x => x.Student.FirstName)
+            .ThenBy(x => x.Student.AdmissionNumber).Select(x => new { x.StudentId, x.ClassGroupId, x.EnrollmentDate, x.IsActive }).ToListAsync(ct);
+        var archivedPlacements = await SubjectOfferingHistory.ResolvePlacementsAsync(db, tid,
+            enrollments.Select(x => x.StudentId).Distinct().ToArray(), term.AcademicSessionId, term.EndDate, ct);
+        var ids = new List<Guid>();
+        foreach (var row in enrollments)
+        {
+            var archived = archivedPlacements.GetValueOrDefault(row.StudentId);
+            if (archived?.ClassId == classId || (archived is null && row.ClassGroupId == classId && row.EnrollmentDate <= term.EndDate && row.IsActive))
+                ids.Add(row.StudentId);
+        }
+        return Results.Ok(ids.Distinct().ToArray());
     }
 
     private const string ClosingDateAction = "report.closing_date.configured";
