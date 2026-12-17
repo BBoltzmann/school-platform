@@ -377,6 +377,22 @@ public sealed class AssessmentService : IAssessmentService
         if (!string.Equals(request.ExpectedRevision, ScoreSheetRevision(assessment, revisionRows), StringComparison.Ordinal))
             throw new AssessmentScoreConflictException("Scores or assessment settings changed since this sheet was opened. Reload before saving.");
 
+        // Offering edits lock the same enrollment rows. Lock submitted pupils in a
+        // stable order before checking eligibility so a concurrent individual
+        // removal cannot slip between validation and the score write.
+        if (_database.Database.IsNpgsql())
+        {
+            var submittedStudentIds = request.Scores.Select(x => x.StudentId).Distinct().ToArray();
+            var enrollmentIds = await _database.StudentEnrollments.AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.AcademicSessionId == assessment.AcademicSessionId &&
+                    x.ClassGroupId == assessment.ClassGroupId && x.IsCurrent && x.IsActive && submittedStudentIds.Contains(x.StudentId))
+                .Select(x => x.Id).OrderBy(x => x).ToArrayAsync(cancellationToken);
+            foreach (var enrollmentId in enrollmentIds)
+                await _database.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM student_enrollments WHERE "TenantId" = {tenantId} AND "Id" = {enrollmentId} FOR UPDATE
+                    """, cancellationToken);
+        }
+
         var students =
             await GetStudentsForAssessmentAsync(
                 assessment,

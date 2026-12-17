@@ -107,6 +107,7 @@ public static class StudentSubjectOfferingEndpoints
                 x.AcademicAssessment.AcademicTermId == request.AcademicTermId && x.AcademicAssessment.ClassGroupId == enrollment.ClassGroupId && x.AcademicAssessment.SubjectId == request.SubjectId, ct))
                 return Results.Conflict(new { error = "This subject has historical marks. Confirm that those marks will be preserved before changing the offering." });
             var change = new StudentSubjectOfferingChange(tid, enrollment.Id, enrollment.ClassGroupId, request.AcademicTermId, request.SubjectId, request.Selection!, user.UserId, reason);
+            change.EnsureCreatedAfter(previous?.CreatedAtUtc);
             db.Add(change);
             try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
             catch (Exception ex) when (ex is Npgsql.PostgresException { SqlState: "40001" } || ex.InnerException is Npgsql.PostgresException { SqlState: "40001" })

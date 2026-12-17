@@ -96,6 +96,31 @@ public sealed class AssessmentEligibilityTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.Save(f.AssessmentB.Id, new SaveAssessmentScoreItemRequest(f.Pupils[0].Id, 13)));
     }
 
+    [PostgresTimetableFact]
+    public async Task ScoreSaveWaitsForConcurrentIndividualRemovalAndDoesNotWriteForRemovedPupil()
+    {
+        await using var f = await Fixture.Create();
+        f.Db.StudentParallelSubjectChoices.Add(new(f.TenantId, f.Pupils[0].Id, f.Session.Id, f.Class.Id, f.Group.Id, f.A.Id));
+        await f.Db.SaveChangesAsync();
+        var sheet = await f.Service.GetScoreSheetAsync(f.AssessmentA.Id);
+        var enrollment = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[0].Id);
+        await using var tx = await f.Db.Database.BeginTransactionAsync();
+        await f.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT "Id" FROM student_enrollments WHERE "TenantId" = {f.TenantId} AND "Id" = {enrollment.Id} FOR UPDATE
+            """);
+        f.Db.Add(new StudentSubjectOfferingChange(f.TenantId, enrollment.Id, f.Class.Id, f.Term.Id, f.A.Id,
+            "Exclude", f.UserId, "Fictional removal"));
+        await f.Db.SaveChangesAsync();
+        using var scope = f.Factory.Services.CreateScope();
+        var otherDb = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var service = new AssessmentService(otherDb, f, new Context(f.TenantId, f.UserId, false));
+        var saving = service.SaveScoresAsync(f.AssessmentA.Id,
+            new([new SaveAssessmentScoreItemRequest(f.Pupils[0].Id, 15)], sheet.Revision));
+        await tx.CommitAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => saving);
+        Assert.False(await f.Db.AcademicAssessmentScores.AnyAsync(x => x.StudentId == f.Pupils[0].Id && x.AcademicAssessmentId == f.AssessmentA.Id));
+    }
+
     [Fact]
     public async Task LegacyScoresRemainVisibleEditableAndDoNotCreateChoices()
     {
