@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
+using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Infrastructure.Persistence;
 
 namespace SchoolPlatform.Api.Endpoints;
@@ -36,16 +37,27 @@ public static class StudentReportPreviewEndpoints
 
             if (student is null) return Results.NotFound();
 
+            var requestedTerm = adminAccess && academicTermId.HasValue
+                ? await database.AcademicTerms.AsNoTracking().Where(x => x.TenantId == tenantId && x.Id == academicTermId.Value)
+                    .Select(x => new { x.AcademicSessionId, x.EndDate }).SingleOrDefaultAsync(cancellationToken)
+                : null;
+            if (adminAccess && academicTermId.HasValue && requestedTerm is null)
+                return Results.BadRequest(new { error = "Academic term was not found for this school." });
+
+            var historicalSessionId = requestedTerm?.AcademicSessionId;
+            var historicalEnd = requestedTerm?.EndDate;
             // Inactive / withdrawn students may still have historical reports.
             var enrollment = await database.StudentEnrollments.AsNoTracking()
-                .Where(x => x.TenantId == tenantId && x.StudentId == studentId)
-                .OrderByDescending(x => x.IsCurrent)
+                .Where(x => x.TenantId == tenantId && x.StudentId == studentId &&
+                    (!historicalSessionId.HasValue || (x.AcademicSessionId == historicalSessionId && x.EnrollmentDate <= historicalEnd)))
+                .OrderByDescending(x => !historicalSessionId.HasValue && x.IsCurrent)
                 .ThenByDescending(x => x.EnrollmentDate)
+                .ThenByDescending(x => x.IsCurrent)
                 .Select(x => new
                 {
                     x.AcademicSessionId, SessionName = x.AcademicSession.Name,
                     x.ClassGroupId, ClassName = x.ClassGroup.Name,
-                    x.IsCurrent, x.IsActive
+                    x.Id, x.IsCurrent, x.IsActive
                 })
                 .FirstOrDefaultAsync(cancellationToken);
 
@@ -145,6 +157,15 @@ public static class StudentReportPreviewEndpoints
                 .Select(g => g.selectedSubjectId!.Value).ToHashSet();
             offeredSubjects = offeredSubjects.Where(x =>
                 !parallelIds.Contains(x.Id) || selectedIds.Contains(x.Id)).ToList();
+
+            var revisions = await database.Set<StudentSubjectOfferingChange>().AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.EnrollmentId == enrollment.Id && x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == chosen.Id)
+                .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).ToListAsync(cancellationToken);
+            var latestRevisions = revisions.GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First().Selection);
+            offeredSubjects.RemoveAll(x => latestRevisions.GetValueOrDefault(x.Id) == "Exclude");
+            var individualIds = latestRevisions.Where(x => x.Value == "Include" && !parallelIds.Contains(x.Key)).Select(x => x.Key).ToArray();
+            offeredSubjects.AddRange(await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && individualIds.Contains(x.Id))
+                .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken));
 
             var assessmentRows = await database.AcademicAssessments.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.IsActive &&

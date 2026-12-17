@@ -1,3 +1,4 @@
+import { StudentSubjectOfferings } from "@/components/students/student-subject-offerings";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
@@ -572,6 +573,7 @@ export default async function StudentProfilePage({
           </section>
         </div>
       </div>
+      {session.permissions.includes("academics.configure") && <StudentSubjectOfferings studentId={student.id} studentName={name} />}
     </div>
   );
 }

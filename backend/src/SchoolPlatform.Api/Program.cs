@@ -777,6 +777,7 @@ if (app.Environment.IsDevelopment())
 
 SchoolPlatform.Api.Endpoints.AcademicManagementEndpoints.MapAcademicManagementEndpoints(app);
 SchoolPlatform.Api.Endpoints.ClassSubjectEndpoints.MapClassSubjectEndpoints(app);
+SchoolPlatform.Api.Endpoints.StudentSubjectOfferingEndpoints.MapStudentSubjectOfferingEndpoints(app);
 SchoolPlatform.Api.Endpoints.ParallelSubjectGroupEndpoints.MapParallelSubjectGroupEndpoints(app);
 SchoolPlatform.Api.Endpoints.AssessmentReadinessEndpoints.MapAssessmentReadinessEndpoints(app);
 SchoolPlatform.Api.Endpoints.TeacherPortalEndpoints.MapTeacherPortalEndpoints(app);

@@ -22,6 +22,27 @@ namespace SchoolPlatform.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("SchoolPlatform.Domain.Academics.StudentSubjectOfferingChange", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("EnrollmentId").HasColumnType("uuid");
+                b.Property<Guid>("AcademicTermId").HasColumnType("uuid");
+                b.Property<Guid>("SubjectId").HasColumnType("uuid");
+                b.Property<Guid>("ActorId").HasColumnType("uuid");
+                b.Property<string>("Selection").IsRequired().HasMaxLength(8).HasColumnType("character varying(8)");
+                b.Property<string>("Reason").IsRequired().HasMaxLength(500).HasColumnType("character varying(500)");
+                b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                b.Property<DateTime?>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("AcademicTermId");
+                b.HasIndex("EnrollmentId");
+                b.HasIndex("SubjectId");
+                b.Property<Guid>("ClassGroupId").HasColumnType("uuid");
+                b.HasIndex("TenantId", "EnrollmentId", "ClassGroupId", "AcademicTermId", "SubjectId", "CreatedAtUtc").HasDatabaseName("IX_student_offering_context");
+                b.ToTable("student_subject_offering_changes");
+            });
+
             modelBuilder.Entity("SchoolPlatform.Domain.Fees.SchoolCashEntry", b =>
             {
                 b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -3846,6 +3867,12 @@ namespace SchoolPlatform.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("SchoolPlatform.Domain.Fees.SchoolCashEntry", b =>
             {
                 b.HasOne("SchoolPlatform.Domain.Tenancy.Tenant", null).WithMany().HasForeignKey("TenantId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("SchoolPlatform.Domain.Academics.StudentSubjectOfferingChange", b =>
+            {
+                b.HasOne("SchoolPlatform.Domain.Students.StudentEnrollment", null).WithMany().HasForeignKey("EnrollmentId").OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_offering_change_enrollment");
+                b.HasOne("SchoolPlatform.Domain.Academics.AcademicTerm", null).WithMany().HasForeignKey("AcademicTermId").OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_offering_change_term");
+                b.HasOne("SchoolPlatform.Domain.Academics.Subject", null).WithMany().HasForeignKey("SubjectId").OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_offering_change_subject");
             });
 #pragma warning restore 612, 618
         }

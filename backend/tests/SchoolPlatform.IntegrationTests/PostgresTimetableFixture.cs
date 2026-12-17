@@ -42,7 +42,8 @@ internal sealed class PostgresTimetableFixture : IAsyncDisposable, ITenantContex
         "20261030120000_AddStudentReportCorrections",
         "20261213100000_AddPurposeAndAttemptsToPasswordResetTokens",
         "20261214070000_AddParallelChoiceDraft",
-        "20261217070000_AddSchoolCashEntries"
+        "20261217070000_AddSchoolCashEntries",
+        "20261217100000_AddStudentSubjectOfferingChanges"
     ];
     private readonly string databaseName = "school_timetable_test_" + Guid.NewGuid().ToString("N");
     private readonly string adminConnection;
