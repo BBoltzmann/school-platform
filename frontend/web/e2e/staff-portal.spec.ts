@@ -68,7 +68,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   const exam = ordinary.assessments[0];
   expect(exam.type).toBe("Exam");
   const sheet = `/api/assessments/${exam.assessmentId}/scores`;
-  // Only the pupil with legitimate pre-existing scores remains eligible without choices.
+  // Save the mark before this fictional subject enters a timetable group.
   const initialSheet = await (await page.request.get(sheet)).json();
   expect((await page.request.put(sheet, { data: { expectedRevision: initialSheet.revision, scores: [{ studentId: ordinary.students[0].studentId, rawScore: 12 }] } })).ok()).toBeTruthy();
   expect((await page.request.put(sheet, { data: { expectedRevision: initialSheet.revision, scores: [{ studentId: ordinary.students[0].studentId, rawScore: 3 }] } })).status()).toBe(409);
@@ -87,6 +87,19 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
       SELECT gen_random_uuid(),"TenantId",'${group}',"Id",now() FROM class_subjects WHERE "ClassGroupId"='${fixture.class1}' RETURNING "ClassSubjectId";
       COMMIT;`,
   }));
+  // A mark alone must not create a subject choice. Confirm the fictional
+  // pupil's legacy choice explicitly before the teacher can edit it again.
+  const unconfirmed = await (await page.request.get(sheet)).json();
+  expect(unconfirmed.students).toHaveLength(0);
+  const admin = await browser.newPage();
+  expect((await admin.request.post("/api/auth/login", { data: {
+    email: fixture.adminEmail, password: fixture.adminPassword, tenantSlug: fixture.tenant,
+  } })).ok()).toBeTruthy();
+  const firstChoice = await admin.request.put(`/api/students/${ordinary.students[0].studentId}/parallel-subject-choice`, {
+    data: { academicSessionId: fixture.session, classGroupId: fixture.class1, parallelSubjectGroupId: group,
+      subjectId: fixture.subject, academicTermId: fixture.term, confirmed: true },
+  });
+  expect(firstChoice.ok(), await firstChoice.text()).toBeTruthy();
   await page.reload();
   await page.getByRole("button", { name: "Enter Scores" }).click();
   await expect(page.locator("input[id^='mobile-score-']")).toHaveCount(1);
@@ -99,10 +112,6 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await expect(page.getByText("Browser Persistence Test", { exact: true }).first()).toBeVisible();
   await expect(page.locator("input[id^='mobile-score-']").first()).toHaveValue("17");
 
-  const admin = await browser.newPage();
-  expect((await admin.request.post("/api/auth/login", { data: {
-    email: fixture.adminEmail, password: fixture.adminPassword, tenantSlug: fixture.tenant,
-  } })).ok()).toBeTruthy();
   expect((await (await admin.request.get(gradebook)).json()).students).toHaveLength(1);
   await admin.goto(`/app/${fixture.tenant}/assessments`);
   await admin.getByRole("combobox", { name: "Academic Term", exact: true }).selectOption(fixture.term);
@@ -110,7 +119,7 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   await admin.getByRole("combobox", { name: "Subject", exact: true }).selectOption(fixture.subject);
   await admin.getByRole("button", { name: "Enter Scores" }).click();
   await expect(admin.locator("input[id^='mobile-score-']")).toHaveCount(1);
-  for (const [index, subjectId] of [fixture.subject, fixture.art].entries()) {
+  for (const [index, subjectId] of [[1, fixture.art]] as const) {
     const choice = await admin.request.put(`/api/students/${ordinary.students[index].studentId}/parallel-subject-choice`, {
       data: { academicSessionId: fixture.session, classGroupId: fixture.class1, parallelSubjectGroupId: group, subjectId, academicTermId: fixture.term, confirmed: true },
     });
