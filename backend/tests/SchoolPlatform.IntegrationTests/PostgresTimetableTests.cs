@@ -7,6 +7,9 @@ using Npgsql;
 using SchoolPlatform.Application.Academics;
 using SchoolPlatform.Application.Timetabling;
 using SchoolPlatform.Domain.Academics;
+using SchoolPlatform.Domain.Assessments;
+using SchoolPlatform.Domain.Audit;
+using SchoolPlatform.Domain.Students;
 using SchoolPlatform.Domain.Tenancy;
 using SchoolPlatform.Domain.Timetabling;
 
@@ -236,6 +239,44 @@ public sealed class PostgresTimetableTests
         Assert.Null(entry.ParallelOccurrenceId);
         Assert.Empty(await db.ParallelSubjectGroups.ToListAsync());
         Assert.Contains(await db.Subjects.ToListAsync(), x => x.Name == "History/Geography");
+    }
+
+    [PostgresTimetableFact]
+    public async Task IndividualOfferingMigrationPreservesLegacyChoicesAndUnconfirmedMarks()
+    {
+        // Roll back only the new, reversible table in this random disposable DB,
+        // seed genuine pre-change records, then apply the forward migration.
+        await using var fixture = new PostgresTimetableFixture();
+        await fixture.InitializeAsync(members: 2);
+        await using var db = fixture.Open();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261217070000_AddSchoolCashEntries");
+        var existing = await db.Students.SingleAsync();
+        var classroom = await db.ClassGroups.SingleAsync(x => x.Id == fixture.ClassId);
+        var unknown = new Student(fixture.TenantId, "LEGACY-UNKNOWN", "Fictional", null, "Unknown", new(2015, 1, 1), "Female", new(2026, 9, 1), null, null);
+        var chosen = new StudentParallelSubjectChoice(fixture.TenantId, existing.Id, fixture.SessionId, fixture.ClassId, fixture.GroupId!.Value, fixture.SubjectIds[0]);
+        var assessmentA = new AcademicAssessment(fixture.TenantId, fixture.SessionId, fixture.TermId, fixture.ClassId, fixture.SubjectIds[0], "Test", "Legacy A", 20, 100, 1);
+        var assessmentB = new AcademicAssessment(fixture.TenantId, fixture.SessionId, fixture.TermId, fixture.ClassId, fixture.SubjectIds[1], "Test", "Legacy B", 20, 100, 1);
+        var confirmedMark = new AcademicAssessmentScore(fixture.TenantId, assessmentA.Id, existing.Id, 17);
+        var unknownMark = new AcademicAssessmentScore(fixture.TenantId, assessmentB.Id, unknown.Id, 14);
+        var note = new AuditLog(fixture.TenantId, null, $"report.teacher_comment:{fixture.TermId:N}:{fixture.ClassId:N}", "StudentReport", existing.Id,
+            newValuesJson: "\"Fictional legacy note\"");
+        db.AddRange(unknown,
+            new StudentEnrollment(fixture.TenantId, existing.Id, fixture.SessionId, classroom.AcademicLevelId, fixture.ClassId, new(2026, 9, 1), true),
+            new StudentEnrollment(fixture.TenantId, unknown.Id, fixture.SessionId, classroom.AcademicLevelId, fixture.ClassId, new(2026, 9, 1), true),
+            chosen, assessmentA, assessmentB, confirmedMark, unknownMark, note);
+        await db.SaveChangesAsync();
+        var groupMembers = await db.ParallelSubjectGroupMembers.AsNoTracking().Where(x => x.ParallelSubjectGroupId == fixture.GroupId).Select(x => x.Id).OrderBy(x => x).ToArrayAsync();
+        await migrator.MigrateAsync();
+        db.ChangeTracker.Clear();
+        Assert.Equal(groupMembers, await db.ParallelSubjectGroupMembers.AsNoTracking().Where(x => x.ParallelSubjectGroupId == fixture.GroupId).Select(x => x.Id).OrderBy(x => x).ToArrayAsync());
+        var legacyChoice = Assert.Single(await db.StudentParallelSubjectChoices.AsNoTracking().ToListAsync());
+        Assert.Equal(chosen.Id, legacyChoice.Id);
+        Assert.Equal(fixture.SubjectIds[0], legacyChoice.SubjectId);
+        Assert.Equal(new[] { 14m, 17m }, (await db.AcademicAssessmentScores.AsNoTracking().Select(x => x.RawScore).ToArrayAsync()).OrderBy(x => x).ToArray());
+        Assert.Equal(note.NewValuesJson, (await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Id == note.Id)).NewValuesJson);
+        Assert.Equal(2, await db.StudentEnrollments.CountAsync());
+        Assert.Empty(await db.Set<StudentSubjectOfferingChange>().ToListAsync());
     }
 
     [PostgresTimetableFact] public Task TwoMemberParallelGeneration() => AssertParallel(2);
