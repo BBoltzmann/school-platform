@@ -568,7 +568,7 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   await anonymous.close();
   const teacher = await browser.newContext();
   const teacherPage = await teacher.newPage();
-  await signIn(teacherPage, fixture.teacherEmail, fixture.teacherPassword, "teacher");
+  await signIn(teacherPage, fixture.teacherEmail, fixture.teacherPassword, "staff");
   expect((await teacherPage.request.put(preview, { data: { comment:"Unauthorized edit" } })).status()).toBe(403);
   await teacher.close();
 });

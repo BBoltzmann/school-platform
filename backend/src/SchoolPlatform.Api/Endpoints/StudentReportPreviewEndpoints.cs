@@ -11,6 +11,22 @@ public static class StudentReportPreviewEndpoints
 {
     public static void MapStudentReportPreviewEndpoints(WebApplication app)
     {
+        app.MapPut("/api/reports/terms/{termId:guid}/grade-scale", async (Guid termId, GradeBand[] bands,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+        {
+            if (!user.HasPermission("academics.configure")) return Results.Forbid();
+            if (!await db.AcademicTerms.AnyAsync(x => x.TenantId == tenant.TenantId && x.Id == termId, ct)) return Results.NotFound();
+            if (bands.Length is < 1 or > 15 || bands.Any(b => b is null || b.Minimum < 0m || b.Minimum > 100m ||
+                string.IsNullOrWhiteSpace(b.Grade) || b.Grade.Length > 12 || string.IsNullOrWhiteSpace(b.Description) || b.Description.Length > 60) ||
+                bands.Select(b => b.Minimum).Distinct().Count() != bands.Length || !bands.Any(b => b.Minimum == 0m) ||
+                bands.Select(b => b.Grade.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bands.Length)
+                return Results.BadRequest(new { error = "Provide unique grade labels and lower boundaries covering zero through 100." });
+            db.AuditLogs.Add(new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
+                newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray())));
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization();
+
         app.MapGet("/api/reports/classes/{classId:guid}/roster", async (Guid classId, Guid academicTermId,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
         {
@@ -141,6 +157,7 @@ public static class StudentReportPreviewEndpoints
 
             var commentScope = $"report.teacher_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
             var canEditComment = currentUser.HasPermission("students.update");
+            var detailsScope = $"report.student_details:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
             if (HttpMethods.IsPut(request.Method))
             {
                 if (!canEditComment || !academicTermId.HasValue) return Results.Forbid();
@@ -149,6 +166,16 @@ public static class StudentReportPreviewEndpoints
                 catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
                 if (input?.Comment is null || input.Comment.Length > 1200 || input.Comment.Count(c => c == '\n') > 8)
                     return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
+                if (input.Details is { } details)
+                {
+                    if (details.SchoolOpened is < 0 || details.Present is < 0 || details.Absent is < 0 ||
+                        details.SchoolOpened is > 366 || details.Present is > 366 || details.Absent is > 366 ||
+                        (details.SchoolOpened is int opened && ((details.Present ?? 0) + (details.Absent ?? 0) > opened)) ||
+                        (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 3)))
+                        return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 3." });
+                    database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(details)));
+                }
                 database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
                     newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim())));
                 await database.SaveChangesAsync(cancellationToken);
@@ -158,6 +185,14 @@ public static class StudentReportPreviewEndpoints
                 x.Action == commentScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
             var teacherComment = commentJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentJson);
+            var detailsJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == detailsScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var reportDetails = detailsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsJson);
+            var gradeJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var gradeBands = gradeJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeJson);
             var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
                 !await SubjectOfferingHistory.HasSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
 
@@ -435,6 +470,12 @@ public static class StudentReportPreviewEndpoints
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
                 teacherComment,
+                gradeBands,
+                schoolOpened = reportDetails?.SchoolOpened,
+                present = reportDetails?.Present,
+                absent = reportDetails?.Absent,
+                ratings = reportDetails?.Ratings,
+                canConfigureGradeScale = currentUser.HasPermission("academics.configure"),
                 canEditComment,
                 historyUnconfirmed,
                 nextTermBegins = terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.ResumeDate ??
@@ -477,7 +518,12 @@ public static class StudentReportPreviewEndpoints
         }).RequireAuthorization();
     }
 
-    private sealed record CommentInput(string? Comment);
+    private const string GradeScaleAction = "report.grade_scale.configured";
+    private sealed record GradeBand(decimal Minimum, string Grade, string Description);
+    private static readonly HashSet<string> RatingKeys = ["Neatness", "Politeness", "Cooperation with others", "Health",
+        "Attitude to school work", "Attentiveness", "Relationship with teachers", "Verbal fluency", "Games", "Sports"];
+    private sealed record CommentInput(string? Comment, ReportDetails? Details);
+    private sealed record ReportDetails(int? SchoolOpened, int? Present, int? Absent, Dictionary<string, int>? Ratings);
 
     private static string Grade(decimal percent) => percent >= 70m ? "A" :
         percent >= 60m ? "B" : percent >= 50m ? "C" : percent >= 40m ? "D" : "F";

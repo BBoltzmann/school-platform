@@ -25,9 +25,19 @@ test('report marks are independently weighted, missing marks remain blank, and p
   assert.deepEqual(toReportCard({...regular,historyUnconfirmed:true}).subjects,[]);
 });
 
+const testBands = [{minimum:80,grade:'A',description:'Excellent'},{minimum:70,grade:'B',description:'Very good'},{minimum:0,grade:'C',description:'Developing'}];
+test('configured lower boundaries are inclusive and never overlap',()=>{
+  for(const [score,grade] of [[100,'A'],[80,'A'],[79.99,'B'],[70,'B'],[69.99,'C'],[0,'C']]) {
+    const report = {...record,gradeBands:testBands,subjects:[{subjectId:'a',subjectName:'Mathematics',
+      assessments:[{type:'Exam',rawScore:score,maximumScore:100,weightPercentage:100}]}]};
+    assert.equal(toReportCard(report).subjects[0].grade,grade);
+    assert.equal(toReportCard(report).gradeScale[1].range,'70–<80');
+  }
+});
+
 test('individual and 40-student bulk PDFs use exactly one portrait A4 page per record',async()=>{
   const few = toReportCard(regular);
-  const many = {...toReportCard({...record,subjects:[...regular.subjects,...Array.from({length:18},(_,i)=>subject(`s${i}`,['Agricultural Science','Literature in English','Digital Technology','Government','Economics','Civic Education'][i%6]+(i>=6?` ${i+1}`:'')))]}),
+  const many = {...toReportCard({...record,gradeBands:testBands,subjects:[...regular.subjects,...Array.from({length:18},(_,i)=>subject(`s${i}`,['Agricultural Science','Literature in English','Digital Technology','Government','Economics','Civic Education'][i%6]+(i>=6?` ${i+1}`:'')))]}),
     schoolOpened:103,present:99,absent:4,teacherComment:('Synthetic example: Shows good progress in written work and participates thoughtfully in class. Keep practising independent problem solving and revise all corrections. ').repeat(7).trim(),
     ratings:{Neatness:3,Politeness:2,Games:1,Sports:3}};
   const override = toReportCard({...regular,studentName:'Synthetic Morgan Okafor',admissionNumber:'SYN-002',subjects:[subject('c','Individual elective')]});
