@@ -681,8 +681,8 @@ test("student profile billing fits desktop tablet and mobile and preserves debt 
   expect(resumed.payments).toEqual(before.payments);
 });
 
-test("concurrent billing, admissions conversion, historical transfer and inventory distribution",async ({page})=>{
-  test.setTimeout(120_000);
+test("concurrent billing, admissions conversion, historical transfer and inventory distribution",async ({page}, testInfo)=>{
+  test.setTimeout(300_000);
   await signIn(page,fixture.adminEmail,fixture.password,"admin");
   const id=fixture.students.ayo.id, term=fixture.termId;
   const root=`/api/fees/students/${id}`;
@@ -882,13 +882,14 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     await expect(assignment).toHaveCount(1);
     await expect(assignment.getByRole("cell", { name: "Finance JSS 1", exact: true })).toBeVisible();
   });
+  await test.step("produce a full fictional report through the authenticated A4 export", async () => {
+    await verifyFullFictionalReport(page, testInfo);
+  });
 });
 
-test("full fictional report is produced through the authenticated A4 export", async ({ page }, testInfo) => {
-  test.setTimeout(180_000);
+async function verifyFullFictionalReport(page: import("@playwright/test").Page, testInfo: import("@playwright/test").TestInfo) {
   const { PDFDocument, PageSizes } = await import("pdf-lib");
   const { inflateSync } = await import("node:zlib");
-  await signIn(page, fixture.adminEmail, fixture.password, "admin");
   async function post(path: string, data: unknown) {
     const response = await page.request.post(path, { data });
     expect(response.ok(), `${path}: ${await response.text()}`).toBeTruthy();
@@ -961,4 +962,4 @@ test("full fictional report is produced through the authenticated A4 export", as
   expect(text).toContain("Fictional principal observation");
   expect(text).not.toContain("NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT");
   await testInfo.attach("fictional-full-report.pdf", { body: bytes, contentType: "application/pdf" });
-});
+}
