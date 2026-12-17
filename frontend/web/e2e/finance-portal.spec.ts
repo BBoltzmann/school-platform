@@ -464,7 +464,9 @@ test("cash statement combines fee receipts and non-fee income with expenses and 
 test("next-session billing previews a class rate and repeat generation leaves charges unchanged", async ({ page }) => {
   await signIn(page, fixture.adminEmail, fixture.password, "admin");
   await page.goto(`/app/${slug}/fees-management/next-session`);
+  await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(page.getByRole("navigation", { name: "School portal" }).getByRole("link", { name: "Next Session Billing" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Close navigation" }).click();
   await page.getByLabel("Destination session").selectOption(fixture.sessionId);
   await page.getByLabel("Destination term").selectOption(fixture.termTwoId);
   const classSelect = page.getByLabel("Class", { exact: true });
@@ -481,7 +483,7 @@ test("next-session billing previews a class rate and repeat generation leaves ch
   await page.getByRole("button", { name: "Save rate and generate charges" }).click();
   await expect(page.getByRole("status")).toContainText("Class tuition saved");
   await page.getByRole("button", { name: "Preview class tuition" }).click();
-  await expect(page.getByText(/0 new charges/)).toBeVisible();
+  await expect(page.getByText(/\b0 new charges/)).toBeVisible();
   await page.getByLabel("Source term").selectOption(fixture.termId);
   const before = await fetchOverview(page, fixture.sessionId, fixture.termTwoId);
   const carryPreview = page.waitForResponse(response => response.url().endsWith("/api/fees/carry-forward/preview"));
