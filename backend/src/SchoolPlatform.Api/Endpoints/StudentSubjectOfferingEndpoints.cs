@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Infrastructure.Persistence;
+using SchoolPlatform.Infrastructure.Academics;
 
 namespace SchoolPlatform.Api.Endpoints;
 
@@ -33,19 +34,17 @@ public static class StudentSubjectOfferingEndpoints
             if (term is null) return Results.NotFound(new { error = "No matching academic term was found." });
             var changes = await db.Set<StudentSubjectOfferingChange>().AsNoTracking().Where(x => x.TenantId == tid && x.EnrollmentId == enrollment.Id && x.AcademicTermId == term.Id)
                 .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).ToListAsync(ct);
-            var latest = changes.Where(x => x.ClassGroupId == enrollment.ClassGroupId).GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First());
-            var defaults = enrollment.UsesCustomSubjectOffering
-                ? await db.ClassSubjects.Where(x => x.TenantId == tid && x.ClassGroupId == enrollment.ClassGroupId && x.IsActive && x.Subject.IsActive).Select(x => x.SubjectId).ToArrayAsync(ct)
-                : [];
-            if (defaults.Length == 0) defaults = await db.TeachingAssignments.Where(x => x.TenantId == tid && x.AcademicSessionId == enrollment.AcademicSessionId && x.ClassGroupId == enrollment.ClassGroupId && x.IsActive && x.Subject.IsActive)
-                .Select(x => x.SubjectId).Distinct().ToArrayAsync(ct);
-            var parallel = await ParallelSubjects(db, tid, enrollment.AcademicSessionId, enrollment.ClassGroupId).ToArrayAsync(ct);
+            var archived = await SubjectOfferingHistory.ResolvePlacementAsync(db, tid, studentId, enrollment.AcademicSessionId, term.EndDate, ct);
+            var reportingClass = archived?.ClassId ?? enrollment.ClassGroupId;
+            var latest = changes.Where(x => x.ClassGroupId == reportingClass).GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First());
+            var defaults = await SubjectOfferingHistory.ResolveDefaultsAsync(db, tid, reportingClass, enrollment.AcademicSessionId, term.Id, enrollment.UsesCustomSubjectOffering, ct);
+            var parallel = await ParallelSubjects(db, tid, enrollment.AcademicSessionId, reportingClass).ToArrayAsync(ct);
             var marked = await db.AcademicAssessmentScores.Where(x => x.TenantId == tid && x.StudentId == studentId && !x.IsVoided &&
-                x.AcademicAssessment.TenantId == tid && x.AcademicAssessment.AcademicTermId == term.Id && x.AcademicAssessment.ClassGroupId == enrollment.ClassGroupId)
+                x.AcademicAssessment.TenantId == tid && x.AcademicAssessment.AcademicTermId == term.Id && x.AcademicAssessment.ClassGroupId == reportingClass)
                 .Select(x => x.AcademicAssessment.SubjectId).Distinct().ToArrayAsync(ct);
             var catalog = await db.Subjects.AsNoTracking().Where(x => x.TenantId == tid).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name, x.IsActive }).ToListAsync(ct);
             return Results.Ok(new { enrollments, enrollmentId = enrollment.Id, terms, termId = term.Id,
-                editable = enrollment.IsCurrent && enrollment.IsActive && enrollment.studentActive && term.IsActive && term.EndDate >= today,
+                editable = archived is null && enrollment.IsCurrent && enrollment.IsActive && enrollment.studentActive && term.IsActive && term.EndDate >= today,
                 history = changes,
                 subjects = catalog.Where(x => x.IsActive || latest.ContainsKey(x.Id) || marked.Contains(x.Id)).Select(x =>
                 {

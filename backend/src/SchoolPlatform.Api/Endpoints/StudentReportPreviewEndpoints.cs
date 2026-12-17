@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Infrastructure.Persistence;
+using SchoolPlatform.Infrastructure.Academics;
 
 namespace SchoolPlatform.Api.Endpoints;
 
@@ -46,10 +47,15 @@ public static class StudentReportPreviewEndpoints
 
             var historicalSessionId = requestedTerm?.AcademicSessionId;
             var historicalEnd = requestedTerm?.EndDate;
+            var archived = requestedTerm is not null
+                ? await SubjectOfferingHistory.ResolvePlacementAsync(database, tenantId, studentId, requestedTerm.AcademicSessionId, requestedTerm.EndDate, cancellationToken)
+                : null;
+            var archivedEnrollmentId = archived?.EnrollmentId;
             // Inactive / withdrawn students may still have historical reports.
             var enrollment = await database.StudentEnrollments.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.StudentId == studentId &&
-                    (!historicalSessionId.HasValue || (x.AcademicSessionId == historicalSessionId && x.EnrollmentDate <= historicalEnd)))
+                    (!historicalSessionId.HasValue || (x.AcademicSessionId == historicalSessionId &&
+                        (archivedEnrollmentId.HasValue ? x.Id == archivedEnrollmentId : x.EnrollmentDate <= historicalEnd))))
                 .OrderByDescending(x => !historicalSessionId.HasValue && x.IsCurrent)
                 .ThenByDescending(x => x.EnrollmentDate)
                 .ThenByDescending(x => x.IsCurrent)
@@ -63,6 +69,13 @@ public static class StudentReportPreviewEndpoints
 
             if (enrollment is null)
                 return Results.Conflict(new { error = "Student has no enrollment to report against." });
+
+            if (archived is not null)
+            {
+                var archivedClassName = await database.ClassGroups.AsNoTracking().Where(x => x.TenantId == tenantId && x.Id == archived.ClassId)
+                    .Select(x => x.Name).SingleAsync(cancellationToken);
+                enrollment = enrollment with { ClassGroupId = archived.ClassId, ClassName = archivedClassName };
+            }
 
             if (!adminAccess)
             {
@@ -108,19 +121,10 @@ public static class StudentReportPreviewEndpoints
                 .Select(x => new { x.UsesCustomSubjectOffering })
                 .SingleAsync(cancellationToken);
 
-            var offeredSubjects = classInfo.UsesCustomSubjectOffering
-                ? await database.ClassSubjects.AsNoTracking()
-                    .Where(x => x.TenantId == tenantId &&
-                        x.ClassGroupId == enrollment.ClassGroupId && x.IsActive && x.Subject.IsActive)
-                    .Select(x => new ReportSubject(x.SubjectId, x.Subject.Name))
-                    .ToListAsync(cancellationToken)
-                : await database.TeachingAssignments.AsNoTracking()
-                    .Where(x => x.TenantId == tenantId &&
-                        x.AcademicSessionId == enrollment.AcademicSessionId &&
-                        x.ClassGroupId == enrollment.ClassGroupId && x.IsActive && x.Subject.IsActive)
-                    .Select(x => new ReportSubject(x.SubjectId, x.Subject.Name))
-                    .Distinct()
-                    .ToListAsync(cancellationToken);
+            var defaultIds = await SubjectOfferingHistory.ResolveDefaultsAsync(database, tenantId, enrollment.ClassGroupId,
+                enrollment.AcademicSessionId, chosen.Id, classInfo.UsesCustomSubjectOffering, cancellationToken);
+            var offeredSubjects = await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && defaultIds.Contains(x.Id))
+                .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken);
 
             // Resolve explicit membership from the class's real parallel timetable groups.
             // A mark is evidence to REVIEW, not permission to auto-enrol a child.

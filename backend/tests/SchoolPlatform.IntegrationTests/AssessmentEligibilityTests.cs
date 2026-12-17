@@ -55,6 +55,33 @@ public sealed class AssessmentEligibilityTests
         Assert.Equal(2, await f.Db.Set<StudentSubjectOfferingChange>().CountAsync(x => x.EnrollmentId == first.Id));
     }
 
+    [PostgresTimetableFact]
+    public async Task ClosedTermDefaultsAndPlacementSurviveClassChanges()
+    {
+        await using var f = await Fixture.Create();
+        f.Class.SetSubjectOfferingMode(true);
+        var destination = new ClassGroup(f.TenantId, f.Class.CampusId, f.Class.AcademicLevelId, "Destination");
+        f.Db.Add(destination);
+        var next = new AcademicTerm(f.TenantId, f.Session.Id, "Next term", new(2027, 1, 2), new(2027, 3, 30), 2);
+        f.Db.Add(next);
+        await f.Db.SaveChangesAsync();
+        var enrollment = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[0].Id);
+        var transfer = new DateOnly(2027, 1, 2);
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(f.Db, f.TenantId, f.Class.Id, f.Session.Id, transfer, default);
+        SubjectOfferingHistory.ArchivePlacement(f.Db, f.TenantId, enrollment.StudentId,
+            new(enrollment.Id, f.Session.Id, f.Class.Id, enrollment.EnrollmentDate, transfer));
+        var removed = await f.Db.ClassSubjects.SingleAsync(x => x.ClassGroupId == f.Class.Id && x.SubjectId == f.A.Id);
+        removed.Deactivate();
+        enrollment.UpdatePlacement(destination.AcademicLevelId, destination.Id, transfer);
+        await f.Db.SaveChangesAsync();
+        Assert.Contains(f.A.Id, await SubjectOfferingHistory.ResolveDefaultsAsync(f.Db, f.TenantId, f.Class.Id, f.Session.Id, f.Term.Id, true, default));
+        Assert.DoesNotContain(f.A.Id, await SubjectOfferingHistory.ResolveDefaultsAsync(f.Db, f.TenantId, f.Class.Id, f.Session.Id, next.Id, true, default));
+        var previous = await SubjectOfferingHistory.ResolvePlacementAsync(f.Db, f.TenantId, enrollment.StudentId, f.Session.Id, f.Term.EndDate, default);
+        Assert.Equal(f.Class.Id, previous!.ClassId);
+        Assert.Null(await SubjectOfferingHistory.ResolvePlacementAsync(f.Db, f.TenantId, enrollment.StudentId, f.Session.Id, next.EndDate, default));
+        Assert.Null(await SubjectOfferingHistory.ResolvePlacementAsync(f.Db, Guid.NewGuid(), enrollment.StudentId, f.Session.Id, f.Term.EndDate, default));
+    }
+
     [Fact]
     public async Task ExplicitChoicesAreAuthoritativeAndZeroScoreStudentsRemainVisible()
     {

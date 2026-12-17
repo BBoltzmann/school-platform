@@ -1,3 +1,4 @@
+using SchoolPlatform.Infrastructure.Academics;
 using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Application.Staff;
@@ -293,6 +294,8 @@ public sealed class TeachingAssignmentService
                     "This teaching assignment already exists.");
             }
 
+            await SubjectOfferingHistory.CaptureClosedTermsAsync(_database, tenantId, request.ClassGroupId,
+                request.AcademicSessionId, DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
             existing.Activate();
 
             await _database.SaveChangesAsync(
@@ -311,6 +314,8 @@ public sealed class TeachingAssignmentService
                 request.ClassGroupId,
                 request.SubjectId);
 
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(_database, tenantId, request.ClassGroupId,
+            request.AcademicSessionId, DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         _database.TeachingAssignments.Add(
             assignment);
 
@@ -346,6 +351,8 @@ public sealed class TeachingAssignmentService
                 "Teaching assignment was not found.");
         }
 
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(_database, tenantId, assignment.ClassGroupId,
+            assignment.AcademicSessionId, DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         assignment.Deactivate();
 
         await _database.SaveChangesAsync(

@@ -1,3 +1,4 @@
+using SchoolPlatform.Infrastructure.Academics;
 using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Application.Students;
@@ -471,6 +472,14 @@ public sealed class StudentService : IStudentService
         {
             throw new InvalidOperationException(
                 "The student does not have an enrolment for the current academic session.");
+        }
+
+        if (enrollment.ClassGroupId != classGroup.Id && request.EnrollmentDate > enrollment.EnrollmentDate)
+        {
+            await SubjectOfferingHistory.CaptureClosedTermsAsync(_database, tenantId, enrollment.ClassGroupId,
+                enrollment.AcademicSessionId, request.EnrollmentDate, cancellationToken);
+            SubjectOfferingHistory.ArchivePlacement(_database, tenantId, studentId, new(
+                enrollment.Id, enrollment.AcademicSessionId, enrollment.ClassGroupId, enrollment.EnrollmentDate, request.EnrollmentDate));
         }
 
         enrollment.UpdatePlacement(

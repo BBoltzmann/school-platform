@@ -1,0 +1,72 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using SchoolPlatform.Domain.Audit;
+using SchoolPlatform.Infrastructure.Persistence;
+
+namespace SchoolPlatform.Infrastructure.Academics;
+
+/// <summary>Append-only, tenant-scoped snapshots persisted in the same save as a configuration change.</summary>
+public static class SubjectOfferingHistory
+{
+    private const string DefaultsAction = "academics.class_subject_defaults.frozen";
+    private const string PlacementAction = "academics.student_placement.archived";
+    public sealed record ArchivedPlacement(Guid EnrollmentId, Guid SessionId, Guid ClassId, DateOnly From, DateOnly Until);
+    private sealed record DefaultsRecord(Guid[] SubjectIds, bool Custom);
+
+    private static Guid Key(Guid classId, Guid termId) => new(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"class-subject-defaults:{classId:N}:{termId:N}")).AsSpan(0, 16));
+
+    public static async Task CaptureClosedTermsAsync(SchoolPlatformDbContext db, Guid tenantId,
+        Guid classId, Guid? sessionId, DateOnly cutoff, CancellationToken ct)
+    {
+        var custom = await db.ClassGroups.AsNoTracking().Where(x => x.TenantId == tenantId && x.Id == classId)
+            .Select(x => x.UsesCustomSubjectOffering).SingleAsync(ct);
+        var terms = await db.AcademicTerms.AsNoTracking().Where(x => x.TenantId == tenantId && x.EndDate < cutoff &&
+            (!sessionId.HasValue || x.AcademicSessionId == sessionId)).Select(x => new { x.Id, x.AcademicSessionId }).ToListAsync(ct);
+        if (terms.Count == 0) return;
+        var ids = terms.Select(x => Key(classId, x.Id)).ToArray();
+        var captured = (await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.Action == DefaultsAction &&
+            x.EntityId.HasValue && ids.Contains(x.EntityId.Value)).Select(x => x.EntityId!.Value).ToListAsync(ct)).ToHashSet();
+        foreach (var term in terms)
+        {
+            var key = Key(classId, term.Id);
+            if (!captured.Add(key)) continue;
+            var defaults = await CurrentDefaultsAsync(db, tenantId, classId, term.AcademicSessionId, custom, ct);
+            db.AuditLogs.Add(new AuditLog(tenantId, null, DefaultsAction, "ClassSubjectDefaults", key,
+                newValuesJson: JsonSerializer.Serialize(new DefaultsRecord(defaults, custom))));
+        }
+    }
+
+    public static async Task<Guid[]> ResolveDefaultsAsync(SchoolPlatformDbContext db, Guid tenantId,
+        Guid classId, Guid sessionId, Guid termId, bool custom, CancellationToken ct)
+    {
+        var key = Key(classId, termId);
+        var json = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.Action == DefaultsAction && x.EntityId == key)
+            .OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(ct);
+        return json is null ? await CurrentDefaultsAsync(db, tenantId, classId, sessionId, custom, ct)
+            : JsonSerializer.Deserialize<DefaultsRecord>(json)!.SubjectIds;
+    }
+
+    private static async Task<Guid[]> CurrentDefaultsAsync(SchoolPlatformDbContext db, Guid tenantId, Guid classId, Guid sessionId, bool custom, CancellationToken ct)
+    {
+        var ids = custom ? await db.ClassSubjects.AsNoTracking().Where(x => x.TenantId == tenantId && x.ClassGroupId == classId &&
+            x.IsActive && x.Subject.TenantId == tenantId && x.Subject.IsActive).Select(x => x.SubjectId).ToArrayAsync(ct) : [];
+        if (custom) return ids;
+        return await db.TeachingAssignments.AsNoTracking().Where(x => x.TenantId == tenantId && x.AcademicSessionId == sessionId && x.ClassGroupId == classId &&
+            x.IsActive && x.Subject.TenantId == tenantId && x.Subject.IsActive).Select(x => x.SubjectId).Distinct().ToArrayAsync(ct);
+    }
+
+    public static void ArchivePlacement(SchoolPlatformDbContext db, Guid tenantId, Guid studentId, ArchivedPlacement placement) =>
+        db.AuditLogs.Add(new AuditLog(tenantId, null, PlacementAction, "StudentPlacement", studentId,
+            newValuesJson: JsonSerializer.Serialize(placement)));
+
+    public static async Task<ArchivedPlacement?> ResolvePlacementAsync(SchoolPlatformDbContext db, Guid tenantId, Guid studentId, Guid sessionId, DateOnly asOf, CancellationToken ct)
+    {
+        var records = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.Action == PlacementAction && x.EntityId == studentId)
+            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).ToListAsync(ct);
+        return records.Select(x => JsonSerializer.Deserialize<ArchivedPlacement>(x!)).FirstOrDefault(x => x is not null &&
+            x.SessionId == sessionId && x.From <= asOf && asOf < x.Until);
+    }
+}
