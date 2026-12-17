@@ -8,6 +8,7 @@ using SchoolPlatform.Application.Authentication;
 using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Domain.Admissions;
 using SchoolPlatform.Domain.Tenancy;
+using SchoolPlatform.Domain.Inventory;
 using SchoolPlatform.Domain.Students;
 using SchoolPlatform.Infrastructure.Persistence;
 
@@ -30,7 +31,10 @@ public sealed class AdmissionDecisionTests
         var group = new ClassGroup(tenant.Id, campus.Id, local.level.Id, "Synthetic class");
         var foreignStudent = new Student(foreign.Id, "PRIVATE-FOREIGN", "Foreign", null, "Student", new(2012,1,1), "Female", new(2027,9,1), null, null);
         var term = new AcademicTerm(foreign.Id, other.application.AcademicSessionId, "Foreign term", new(2027,9,1), new(2027,12,20), 1);
-        db.AddRange(foreign, group, foreignStudent, term);
+        var foreignCategory = new InventoryCategory(foreign.Id,"Synthetic foreign-only category",null);
+        var foreignCampus = new Campus(foreign.Id,"Synthetic foreign-only campus");
+        var foreignClass = new ClassGroup(foreign.Id,foreignCampus.Id,other.level.Id,"Synthetic foreign-only class");
+        db.AddRange(foreign, group, foreignStudent, term, foreignCategory, foreignCampus, foreignClass);
         await db.SaveChangesAsync();
         var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(AuthenticationFactory.AdminEmail,
             AuthenticationFactory.OldPassword, "antioch-college"));
@@ -53,6 +57,25 @@ public sealed class AdmissionDecisionTests
         })).StatusCode);
         Assert.NotEqual("Forbidden", await db.Students.AsNoTracking().Where(x=>x.Id==foreignStudent.Id).Select(x=>x.FirstName).SingleAsync());
         Assert.False(await db.AuditLogs.AnyAsync(x=>x.EntityId==foreignStudent.Id));
+        using var inventory = await client.GetAsync("/api/inventory/setup");
+        inventory.EnsureSuccessStatusCode();
+        Assert.DoesNotContain(foreignCategory.Id.ToString(),await inventory.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync("/api/inventory/items",new {
+            name="Synthetic forbidden item", categoryId=foreignCategory.Id, unit="each", trackVariants=false,
+            defaultVariantName="Standard", reorderLevel=0
+        })).StatusCode);
+        Assert.False(await db.InventoryItems.AnyAsync(x=>x.CategoryId==foreignCategory.Id));
+        Assert.Equal(HttpStatusCode.NotFound,(await client.PostAsJsonAsync($"/api/fees/students/{foreignStudent.Id}/bills",new {
+            academicTermId=term.Id, revision="Synthetic foreign request"
+        })).StatusCode);
+        Assert.False(await db.AuditLogs.AnyAsync(x=>x.EntityId==foreignStudent.Id));
+        using var academicSetup = await client.GetAsync("/api/academics/setup");
+        academicSetup.EnsureSuccessStatusCode();
+        Assert.DoesNotContain(foreignClass.Id.ToString(),await academicSetup.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest,(await client.PostAsJsonAsync("/api/academics/classes",new {
+            name="Synthetic forbidden class",campusId=foreignCampus.Id,academicLevelId=local.level.Id
+        })).StatusCode);
+        Assert.False(await db.ClassGroups.AnyAsync(x=>x.Name=="Synthetic forbidden class"));
         var replies = await Task.WhenAll(client.PostAsJsonAsync($"/api/admissions/{local.application.Id}/approve", Request("CONVERT-A")),
             client.PostAsJsonAsync($"/api/admissions/{local.application.Id}/approve", Request("CONVERT-B")));
         Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest }, replies.Select(x => x.StatusCode).Order().ToArray());
