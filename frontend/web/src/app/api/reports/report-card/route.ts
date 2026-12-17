@@ -2,6 +2,7 @@ import { authenticatedBackendFetch } from "@/lib/api/authenticated-backend";
 import { getSessionContext } from "@/lib/auth/session";
 import { renderReportCards } from "@/lib/reports/report-card";
 import { toReportCard, type Preview } from "@/lib/reports/report-card-data";
+import { isCompatibleReportPreview, REPORT_API_MISMATCH } from "@/lib/reports/report-api-compatibility";
 import { reportPositions } from "@/lib/reports/report-ranking";
 
 const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -28,6 +29,7 @@ export async function GET(request: Request) {
     const result = await fetchReport(id,term);
     if (!result?.ok) return error("Unable to access a report for this term.",result?.status ?? 401);
     const report: Preview = await result.json();
+    if (!isCompatibleReportPreview(report)) return error(REPORT_API_MISMATCH,503);
     if (report.studentId !== id || report.academicTermId !== term || (classId && report.classGroupId !== classId))
       return error("Report placement changed. Refresh and try again.",409);
     previews.push(report);
@@ -45,6 +47,7 @@ export async function GET(request: Request) {
       const response = await fetchReport(id,term);
       if (!response?.ok) { cohortComplete = false; break; }
       const peer: Preview = await response.json();
+      if (!isCompatibleReportPreview(peer)) { cohortComplete = false; break; }
       if (peer.studentId !== id || peer.academicTermId !== term || peer.classGroupId !== targetClass) { cohortComplete = false; break; }
       cohort.push(peer);
     }
@@ -59,7 +62,9 @@ export async function GET(request: Request) {
   const cards = [];
   for (const report of previews) {
     const previous = report.previousTermId ? await fetchReport(report.studentId,report.previousTermId) : null;
-    cards.push({...toReportCard(report, previous?.ok ? await previous.json() : undefined),
+    const previousReport = previous?.ok ? await previous.json() : undefined;
+    if (previousReport && !isCompatibleReportPreview(previousReport)) return error(REPORT_API_MISMATCH,503);
+    cards.push({...toReportCard(report, previousReport),
       classCount:cohortIds.length || undefined, positionInClass:positions.get(report.studentId) ?? null,
       positionProvisional: cohortComplete && positionProvisional});
   }

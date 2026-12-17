@@ -941,12 +941,17 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
       expect(sheetResponse.ok(), await sheetResponse.text()).toBeTruthy();
       const sheet = await sheetResponse.json();
       expect(sheet.students.some((s: { studentId: string }) => s.studentId === pupil.id)).toBeTruthy();
-      await put(`/api/assessments/${assessment.id}/scores`, { expectedRevision: sheet.revision,
-        scores: [{ studentId: pupil.id, rawScore: component.rawScore }] });
+      if (!(subject.id === subjects[0].id && component.type === "Exam"))
+        await put(`/api/assessments/${assessment.id}/scores`, { expectedRevision: sheet.revision,
+          scores: [{ studentId: pupil.id, rawScore: component.rawScore }] });
     }
   }
   const preview = `/api/students/${pupil.id}/report-preview?academicTermId=${fixture.termId}`;
   const initial = await (await page.request.get(preview)).json();
+  // Fictional term key only; exercise save, reload and actual exported grade.
+  const testBands = [{minimum:75,grade:"A1",description:"Fictional"},
+    {minimum:70,grade:"B2",description:"Fictional"},{minimum:0,grade:"F9",description:"Fictional"}];
+  await put(`/api/reports/terms/${fixture.termId}/grade-scale`, {checkRevision:true, expectedRevision:initial.gradeRevision, bands:testBands});
   const ratings = Object.fromEntries(["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others", "Leadership", "Helping others",
     "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance", "Speaking/writing", "Relationship with teachers",
     "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills"].map((key, i) => [key, i % 5 + 1]));
@@ -958,8 +963,12 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   for (const subject of subjects) {
     const found = complete.subjects.find((s: { subjectId:string }) => s.subjectId === subject.id);
     expect(found?.assessments).toHaveLength(2);
-    expect(found.assessments.every((a: { rawScore: number | null }) => a.rawScore !== null)).toBeTruthy();
+    const missing = found.assessments.filter((a: { rawScore: number | null }) => a.rawScore === null);
+    expect(missing).toHaveLength(subject.id === subjects[0].id ? 1 : 0);
   }
+  expect(complete.gradeBands).toEqual(testBands);
+  expect(complete.ratings["Punctuality"]).toBe(1);
+  expect(Object.values(complete.ratings)).toContain(5);
   const reply = await page.request.get(`/api/reports/report-card?studentId=${pupil.id}&academicTermId=${fixture.termId}`);
   expect(reply.ok(), await reply.text()).toBeTruthy();
   const bytes = await reply.body();
@@ -972,6 +981,12 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m => Buffer.from(m[1], "hex").toString("latin1")).join("\n");
   for (const subject of subjects) expect(text).toContain(subject.name);
   for (const rating of Object.keys(ratings)) expect(text).toContain(rating);
+  const printedValues = text.split("\n");
+  // 10 complete subjects at 79, and 34 from a subject whose exam is missing:
+  // 824 / 1100 = 74.91%, provisional B2. No scores are fabricated.
+  for (const value of ["824", "1,100", "74.91%", "B2*", "34", "F9*"])
+    expect(printedValues).toContain(value);
+  expect(text).toContain("Provisional: based on recorded marks only");
   expect(text).not.toContain("Verbal fluency");
   expect(text).toContain("THIS TERM ENDS");
   expect(text).toContain("Fictional teacher observation");
