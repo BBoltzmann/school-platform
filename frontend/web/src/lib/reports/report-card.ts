@@ -3,15 +3,27 @@ import { PDFDocument, StandardFonts, rgb, PageSizes } from "pdf-lib";
 export type Card = {
   studentName: string; admissionNumber: string; className: string; sessionName: string;
   academicTermName: string; nextTermBegins?: string; termEnds?: string; classCount?: number; positionInClass?: number | null;
-  overallGrade?: string | null; teacherComment?: string; principalComment?: string;
+  overallGrade?: string | null; teacherComment?: string; principalComment?: string; showPreviousTerm?: boolean;
+  obtained?: number | null; obtainable?: number | null; percentage?: number | null; partial?: boolean; positionProvisional?: boolean; invalidMarks?: boolean;
   schoolOpened?: number; present?: number; absent?: number; ratings?: Record<string, number>;
   subjects: { subjectName: string; ca: number | null; exam: number | null; total: number | null;
-    maximum: number | null; previous?: number | null; grade?: string | null }[];
+    maximum: number | null; previous?: number | null; grade?: string | null; partial?: boolean; invalid?: boolean; previousPartial?: boolean }[];
   gradeScale?: { range: string; grade: string; description: string }[];
   historicalMembershipUnconfirmed?: boolean; resultsIncomplete?: boolean;
 };
 
-export async function renderReportCards(cards: Card[], identity: { schoolName?: string; locality?: string; address?: string | null; phone?: string | null; email?: string | null; logoDataUrl?: string | null } = {}) {
+// The school-provided contacts are a fallback only for Antioch's own report.
+// Saved tenant branding always takes precedence; no other tenant inherits them.
+export function reportIdentity(identity: { schoolName?: string; locality?: string; address?: string | null; phone?: string | null; email?: string | null; logoDataUrl?: string | null }) {
+  if (identity.schoolName?.trim().toLocaleLowerCase("en") !== "antioch royal college") return identity;
+  return { ...identity,
+    address: identity.address?.trim() || "10,Gboye Ventures Off-Ikotun High School Street, College Bus Stop, Ikotun, Lagos.",
+    phone: identity.phone?.trim() || "08033422899",
+    email: identity.email?.trim() || "antiochscools210@gmail.com" };
+}
+
+export async function renderReportCards(cards: Card[], rawIdentity: { schoolName?: string; locality?: string; address?: string | null; phone?: string | null; email?: string | null; logoDataUrl?: string | null } = {}) {
+  const identity = reportIdentity(rawIdentity);
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.TimesRoman);
   const bold = await pdf.embedFont(StandardFonts.TimesRomanBold);
@@ -44,7 +56,8 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     }
     text(identity.schoolName ?? "ANTIOCH ROYAL COLLEGE", left+74, 23, right-left-148, 20, bold, red, true);
     text([identity.address, identity.locality].filter(Boolean).join(" · "), left+74, 46, right-left-148, 9, italic, dark, true);
-    text([identity.phone, identity.email].filter(Boolean).join(" · "), left+74, 59, right-left-148, 9, normal, dark, true);
+    if (identity.phone) text(identity.phone, left+74, 59, right-left-148, 9, normal, dark, true);
+    if (identity.email) text(identity.email, left+74, 71, right-left-148, 9, normal, dark, true);
     rule(96,89,W-96);
     const labels = [["NAME OF STUDENT",card.studentName,"TIMES PRESENT",card.present], ["ADMISSION NO.",card.admissionNumber,"TIMES ABSENT",card.absent],
       ["CLASS",card.className,"NEXT TERM BEGINS",card.nextTermBegins], ["TERM",card.academicTermName,"TIMES SCHOOL OPENED",card.schoolOpened],
@@ -55,28 +68,34 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
       text(a,left+5,y+2,105,9,bold,red); text(b,left+113,y+2,split-left-118,10,bold);
       text(c,split+5,y+2,112,9,bold,red); text(d,split+119,y+2,right-split-124,10);
     });
-    const cols = [129, 60, 47, 43, 56, 63];
+    const hasPrevious = card.showPreviousTerm ?? true;
+    const cols = hasPrevious ? [129, 60, 47, 43, 56, 63] : [145, 70, 55, 60, 68];
     const tableWidth = cols.reduce((a,b)=>a+b,0), side = left+tableWidth+9;
     const row = (values: unknown[], y: number, h: number, header = false, alternate = false) => {
       let x = left;
       cols.forEach((w,i) => {
-        box(x,y,w,h,header || i===0 || i===4 || i===5 ? blue : alternate ? stripe : rgb(1,1,1));
+        box(x,y,w,h,header || i===0 || i>=cols.length-2 ? blue : alternate ? stripe : rgb(1,1,1));
         text(values[i],x+4,y+Math.max(.5,(h-Math.min(10,h-1))/2),w-8,Math.min(10,h-1),header || i===0 ? bold : normal,dark,i!==0);
         x+=w;
       });
     };
     const y0 = 187;
-    row(["SUBJECTS", "Continuous", "Exam", "Total", "Previous", "Grade"],y0,17,true);
-    row(["MAXIMUM SCORE", "Assessment", "", "", "term", ""],y0+17,15,true);
+    row(hasPrevious ? ["SUBJECTS", "Continuous", "Exam", "Total", "Previous", "Grade"] : ["SUBJECTS", "Continuous", "Exam", "Total", "Grade"],y0,17,true);
+    row(hasPrevious ? ["MAXIMUM SCORE", "Assessment", "", "(100)", "term", ""] : ["MAXIMUM SCORE", "Assessment", "", "(100)", ""],y0+17,15,true);
     const count = card.subjects.length;
     const h = Math.min(17, 264 / Math.max(1, count));
-    const obtained = !card.resultsIncomplete && count && card.subjects.every(s=>s.total!=null) ? card.subjects.reduce((a,s)=>a+(s.total??0),0) : null;
-    const obtainable = !card.resultsIncomplete && count && card.subjects.every(s=>s.maximum!=null) ? card.subjects.reduce((a,s)=>a+(s.maximum??0),0) : null;
-    card.subjects.forEach((s,i) => row([s.subjectName,fmt(s.ca),fmt(s.exam),s.total == null ? "Incomplete" : `${fmt(s.total)} / ${fmt(s.maximum)}`,fmt(s.previous),s.grade],y0+32+i*h,h,false,i%2===0));
+    const obtained = card.obtained ?? null;
+    const obtainable = card.obtainable ?? null;
+    card.subjects.forEach((s,i) => {
+      const values: unknown[] = [s.subjectName,fmt(s.ca),fmt(s.exam),s.invalid ? "Review" : s.total == null ? "—" : fmt(s.total)];
+      if (hasPrevious) values.push(s.previousPartial ? `${fmt(s.previous)}*` : fmt(s.previous));
+      values.push(s.grade ? `${s.grade}${s.partial ? "*" : ""}` : null);
+      row(values,y0+32+i*h,h,false,i%2===0);
+    });
     let end = y0+32+count*h;
     if (!count) { row(["No confirmed subjects","—","—","—","—","—"],end,17); end+=17; }
     row(["Cumulative score","","",fmt(obtained),"",""],end,17,true);
-    row(["Percentage (%)","","",obtained!=null && obtainable ? fmt(100*obtained/obtainable) : "—","",""],end+17,17,true);
+    row(["Percentage (%)","","",fmt(card.percentage),"",""],end+17,17,true);
     text("GRADE KEY",side,189,right-side,12,bold,rgb(.13,.27,.50));
     rule(side,204,right);
     const grades = card.gradeScale ?? [];
@@ -87,10 +106,10 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     });
     if (!grades.length) text("Not configured",side,210,right-side,9,italic);
     const summary = [["No. in class",card.classCount],
-      ["Position in class",card.positionInClass != null && card.classCount != null ? `${card.positionInClass} out of ${card.classCount}` : null],
+      ["Position in class",card.positionInClass != null && card.classCount != null ? `${card.positionInClass} out of ${card.classCount}${card.positionProvisional ? "*" : ""}` : null],
       ["Subjects offered",card.historicalMembershipUnconfirmed ? null : count],
-      ["Percentage obtained",obtained!=null && obtainable ? `${fmt(100*obtained/obtainable)}%` : null],
-      ["Mark obtainable",fmt(obtainable)],["Mark obtained",fmt(obtained)],["Overall grade",card.overallGrade]];
+      ["Percentage obtained",card.percentage != null ? `${fmt(card.percentage)}%` : null],
+      ["Mark obtainable",fmt(obtainable)],["Mark obtained",fmt(obtained)],["Overall grade",card.overallGrade ? `${card.overallGrade}${card.partial ? "*" : ""}` : null]];
     summary.forEach(([label,value],i)=> {
       const y= Math.max(255,220+grades.length*gh)+i*17;
       box(side,y,right-side,17,i%2 ? stripe : blue);
@@ -103,7 +122,12 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
         box(x,dy,label,rowHeight,i%2 ? stripe : blue); text(key,x+4,dy+1,label-8,Math.min(10,rowHeight-2),i?normal:bold);
         for(let n=1;n<=5;n++) {
           box(x+label+(n-1)*cell,dy,cell,rowHeight,i%2 ? rgb(1,1,1) : blue);
-          text(i ? card.ratings?.[key]===n ? "X" : "" : n,x+label+(n-1)*cell,dy+1,cell,Math.min(10,rowHeight-2),bold,dark,true);
+          if (!i) text(n,x+label+(n-1)*cell,dy+1,cell,Math.min(10,rowHeight-2),bold,dark,true);
+          else if (card.ratings?.[key] === n) {
+            const cx = x+label+(n-.5)*cell, cy = H-dy-rowHeight/2;
+            page.drawLine({start:{x:cx-4,y:cy},end:{x:cx-1,y:cy-3},thickness:1.2,color:dark});
+            page.drawLine({start:{x:cx-1,y:cy-3},end:{x:cx+5,y:cy+4},thickness:1.2,color:dark});
+          }
         }
       });
     };
@@ -137,7 +161,7 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     rule(left+11,781,left+185); rule(right-205,781,right-13);
     text("Class Teacher’s Signature",left+11,786,174,10,bold,dark,true);
     text("Principal’s Signature & Stamp",right-205,786,192,10,bold,dark,true);
-    text("NOTE: Any alteration on this result renders it invalid",left,813,right-left,11,italic,red,true);
+    text(card.invalidMarks ? "Review invalid marks or assessment weights before calculating totals." : card.partial || card.positionProvisional || card.subjects.some(s=>s.previousPartial) ? "* Provisional: based on recorded marks only. Position may change." : "NOTE: Any alteration on this result renders it invalid",left,813,right-left,10,italic,red,true);
   }
   return pdf.save();
 }

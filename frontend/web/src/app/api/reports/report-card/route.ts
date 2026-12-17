@@ -2,6 +2,7 @@ import { authenticatedBackendFetch } from "@/lib/api/authenticated-backend";
 import { getSessionContext } from "@/lib/auth/session";
 import { renderReportCards } from "@/lib/reports/report-card";
 import { toReportCard, type Preview } from "@/lib/reports/report-card-data";
+import { reportPositions } from "@/lib/reports/report-ranking";
 
 const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -14,6 +15,7 @@ export async function GET(request: Request) {
   const student = q.get("studentId"), classId = q.get("classId"), term = q.get("academicTermId") ?? "";
   if (!guid.test(term) || Boolean(student) === Boolean(classId) || !guid.test(student ?? classId ?? ""))
     return error("Select one student or class and a reporting term.",400);
+  const fetchReport = (id:string, termId:string) => authenticatedBackendFetch(`/api/students/${id}/report-preview?academicTermId=${termId}`);
   let ids: string[] = student ? [student] : [];
   if (classId) {
     const roster = await authenticatedBackendFetch(`/api/reports/classes/${classId}/roster?academicTermId=${term}`);
@@ -21,21 +23,45 @@ export async function GET(request: Request) {
     ids = await roster.json();
     if (!ids.length) return error("No students found for this class and term.",404);
   }
-  const cards = [];
+  const previews: Preview[] = [];
   for (const id of ids) {
-    const fetchReport = (termId:string) => authenticatedBackendFetch(`/api/students/${id}/report-preview?academicTermId=${termId}`);
-    const result = await fetchReport(term);
+    const result = await fetchReport(id,term);
     if (!result?.ok) return error("Unable to access a report for this term.",result?.status ?? 401);
     const report: Preview = await result.json();
     if (report.studentId !== id || report.academicTermId !== term || (classId && report.classGroupId !== classId))
       return error("Report placement changed. Refresh and try again.",409);
-    const previous = report.previousTermId ? await fetchReport(report.previousTermId) : null;
-    let classCount = classId ? ids.length : undefined;
-    if (!classId && session.permissions.includes("students.read")) {
-      const roster = await authenticatedBackendFetch(`/api/reports/classes/${report.classGroupId}/roster?academicTermId=${term}`);
-      if (roster?.ok) classCount = (await roster.json() as string[]).length;
+    previews.push(report);
+  }
+  const targetClass = previews[0].classGroupId;
+  let cohortIds = classId ? ids : [];
+  if (!classId && session.permissions.includes("students.read")) {
+    const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/roster?academicTermId=${term}`);
+    if (roster?.ok) cohortIds = await roster.json();
+  }
+  const cohort = [...previews];
+  let cohortComplete = cohortIds.length > 0 && cohortIds.includes(previews[0].studentId);
+  if (cohortComplete && !classId) {
+    for (const id of cohortIds.filter(id=>id !== previews[0].studentId)) {
+      const response = await fetchReport(id,term);
+      if (!response?.ok) { cohortComplete = false; break; }
+      const peer: Preview = await response.json();
+      if (peer.studentId !== id || peer.academicTermId !== term || peer.classGroupId !== targetClass) { cohortComplete = false; break; }
+      cohort.push(peer);
     }
-    cards.push({...toReportCard(report, previous?.ok ? await previous.json() : undefined), classCount});
+  }
+  const cohortCards = cohort.map(report=>({studentId:report.studentId, ...toReportCard(report)}));
+  // Never rank an incomplete or ambiguous cohort as though it were definitive.
+  if (cohortCards.some(card=>card.resultsIncomplete)) cohortComplete = false;
+  const positions = cohortComplete ? reportPositions(cohortCards) : new Map<string, number | null>();
+  // Reports are read individually, not in one database snapshot. Even when all
+  // marks are present a simultaneous edit can change the order; label it provisional.
+  const positionProvisional = cohortComplete;
+  const cards = [];
+  for (const report of previews) {
+    const previous = report.previousTermId ? await fetchReport(report.studentId,report.previousTermId) : null;
+    cards.push({...toReportCard(report, previous?.ok ? await previous.json() : undefined),
+      classCount:cohortIds.length || undefined, positionInClass:positions.get(report.studentId) ?? null,
+      positionProvisional: cohortComplete && positionProvisional});
   }
   const pdf = await renderReportCards(cards, { logoDataUrl:session.tenantBranding.logoDataUrl,
     schoolName:session.tenantName, address:session.tenantBranding.address,
