@@ -44,6 +44,15 @@ public sealed class AdmissionDecisionTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/students/{foreignStudent.Id}/guardians")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/api/fees/students/{foreignStudent.Id}/account?academicTermId={term.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/fees/students/{foreignStudent.Id}/bills/preview?academicTermId={term.Id}")).StatusCode);
+        // Actual foreign record IDs, not random identifiers that would fail for either tenant.
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync($"/api/students/{foreignStudent.Id}",new {
+            firstName="Forbidden",lastName="Change",dateOfBirth="2012-01-01",gender="Female",status="Active"
+        })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync($"/api/students/{foreignStudent.Id}/billing-lifecycle",new {
+            effectiveDate="2027-10-01",withdrawn=true,reason="Must not write across schools"
+        })).StatusCode);
+        Assert.NotEqual("Forbidden", await db.Students.AsNoTracking().Where(x=>x.Id==foreignStudent.Id).Select(x=>x.FirstName).SingleAsync());
+        Assert.False(await db.AuditLogs.AnyAsync(x=>x.EntityId==foreignStudent.Id));
         var replies = await Task.WhenAll(client.PostAsJsonAsync($"/api/admissions/{local.application.Id}/approve", Request("CONVERT-A")),
             client.PostAsJsonAsync($"/api/admissions/{local.application.Id}/approve", Request("CONVERT-B")));
         Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest }, replies.Select(x => x.StatusCode).Order().ToArray());

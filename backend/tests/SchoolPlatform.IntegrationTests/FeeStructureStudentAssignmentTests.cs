@@ -715,6 +715,29 @@ public sealed class FeeStructureStudentAssignmentTests
         Assert.Equal(0m, (await service.GetStudentAccountAsync(second.Id, term.Id)).OutstandingBalance);
         Assert.Equal(3, await database.AuditLogs.CountAsync(x => x.EntityId == charge.Id || x.EntityId == otherCharge.Id));
 
+        // Two authorized writers use the same account snapshot; only one correction commits.
+        var contested = new StudentFeeCharge(tenant.Id, second.Id, session.Id, term.Id, item.Id, null, null, "Race fixture", 100m);
+        database.Add(contested);
+        await database.SaveChangesAsync();
+        var actors = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        async Task<bool> Correct(decimal amount, Guid actor)
+        {
+            using var writeScope = factory.Services.CreateScope();
+            var writeDb = writeScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            var writer = new FeesService(writeDb, new FixedTenantContext(tenant.Id));
+            try { await writer.UpdateOptionalFeeChargeAsync(second.Id, contested.Id, new(amount,"Synthetic correction race","Adjust",100m), actor); return true; }
+            catch (InvalidOperationException e) when (e.Message.Contains("Reload the account")) { return false; }
+        }
+        var outcomes = await Task.WhenAll(Correct(70m, actors[0]), Correct(90m, actors[1]));
+        Assert.Single(outcomes.Where(x=>x));
+        var saved = await database.StudentFeeCharges.AsNoTracking().SingleAsync(x=>x.Id==contested.Id);
+        Assert.Equal(outcomes[0] ? 70m : 90m, saved.Amount);
+        var correction = await database.AuditLogs.AsNoTracking().SingleAsync(x=>x.EntityId==contested.Id && x.Action=="finance.charge.adjusted");
+        Assert.Equal(outcomes[0] ? actors[0] : actors[1], correction.UserId);
+        await database.Entry(contested).ReloadAsync();
+        await new FeesService(database, new FixedTenantContext(tenant.Id)).UpdateOptionalFeeChargeAsync(second.Id, contested.Id,
+            new(saved.Amount,"Close synthetic race fixture","Void",saved.Amount), actors[0]);
+
         var previous = new AcademicSession(tenant.Id, "2026/2027-corrections", new(2026, 9, 1), new(2027, 7, 1), false);
         database.Add(previous);
         database.StudentFeeAdjustments.AddRange(

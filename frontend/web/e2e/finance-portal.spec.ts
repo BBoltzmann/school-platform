@@ -648,7 +648,8 @@ test("student profile billing fits desktop tablet and mobile and preserves debt 
   expect(resumed.payments).toEqual(before.payments);
 });
 
-test("concurrent payment and bill confirmation leave one receipt and consistent balances",async ({page})=>{
+test("concurrent billing, admissions conversion, historical transfer and inventory distribution",async ({page})=>{
+  test.setTimeout(120_000);
   await signIn(page,fixture.adminEmail,fixture.password,"admin");
   const id=fixture.students.ayo.id, term=fixture.termId;
   const root=`/api/fees/students/${id}`;
@@ -670,6 +671,7 @@ test("concurrent payment and bill confirmation leave one receipt and consistent 
   expect(after.totalCharges).toBe(before.totalCharges);
   expect(after.outstandingBalance).toBeCloseTo(Math.max(0,before.outstandingBalance-5),2);
 
+  let convertedStudentId="";
   await test.step("create, review and convert an applicant using the admissions UI", async()=>{
     await page.goto(`/app/${slug}/admissions`);
     await page.getByRole("button",{name:"New Application"}).click();
@@ -700,6 +702,7 @@ test("concurrent payment and bill confirmation leave one receipt and consistent 
     expect(reply.ok(),await reply.text()).toBeTruthy();
     const result=await reply.json();
     expect(result.approvedStudentId).toBeTruthy();
+    convertedStudentId=result.approvedStudentId;
     const student=await (await page.request.get(`/api/students/${result.approvedStudentId}`)).json();
     expect(student.admissionNumber).toBe("SYN-RELEASE-001");
     expect(student.enrollments).toHaveLength(1);
@@ -707,6 +710,33 @@ test("concurrent payment and bill confirmation leave one receipt and consistent 
     expect((await page.request.post(`/api/admissions/${applicant.id}/approve`,{data:{
       admissionNumber:"SYN-RELEASE-DUPLICATE",classGroupId:student.enrollments[0].classGroupId,enrollmentDate:"2026-04-02",
     }})).status()).toBe(400);
+  });
+
+  await test.step("transfer a converted student and retain the earlier reporting placement", async()=>{
+    const student=await (await page.request.get(`/api/students/${convertedStudentId}`)).json();
+    const enrollment=student.enrollments[0];
+    const setup=await (await page.request.get("/api/academics/setup")).json();
+    const created=await page.request.post("/api/academics/classes",{data:{ campusId:setup.campuses[0].id,
+      academicLevelId:enrollment.academicLevelId,name:"Synthetic transfer destination" }});
+    expect(created.ok(),await created.text()).toBeTruthy();
+    const destination=await created.json();
+    const placement=`/api/students/${convertedStudentId}/placement`;
+    expect((await page.request.patch(placement,{data:{academicLevelId:enrollment.academicLevelId,classGroupId:destination.id,enrollmentDate:"2026-04-02"}})).status()).toBe(400);
+    await page.goto(`/app/${slug}/students/${convertedStudentId}`);
+    await page.getByRole("button",{name:"Change Placement",exact:true}).click();
+    const dialog=page.getByRole("dialog");
+    await dialog.getByLabel("Class",{exact:true}).selectOption(destination.id);
+    await dialog.getByLabel("Effective placement date").fill("2028-01-02");
+    const updated=page.waitForResponse(r=>r.url().endsWith(placement) && r.request().method()==="PATCH");
+    await dialog.getByRole("button",{name:"Update Placement"}).click();
+    const result=await updated;
+    expect(result.ok(),await result.text()).toBeTruthy();
+    const previous=await page.request.get(`/api/students/${convertedStudentId}/report-preview?academicTermId=${fixture.termId}`);
+    const subsequent=await page.request.get(`/api/students/${convertedStudentId}/report-preview?academicTermId=${fixture.termTwoId}`);
+    expect(previous.ok(),await previous.text()).toBeTruthy();
+    expect(subsequent.ok(),await subsequent.text()).toBeTruthy();
+    expect((await previous.json()).classGroupId).toBe(enrollment.classGroupId);
+    expect((await subsequent.json()).classGroupId).toBe(destination.id);
   });
 
   await test.step("receive and distribute synthetic inventory using the stock UI", async()=>{

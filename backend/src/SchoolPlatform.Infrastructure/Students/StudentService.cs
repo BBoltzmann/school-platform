@@ -395,6 +395,9 @@ public sealed class StudentService : IStudentService
     {
         var tenantId = _tenantContext.TenantId;
 
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await SchoolPlatform.Infrastructure.Fees.StudentLedgerLock.AcquireAsync(_database, tenantId, studentId, cancellationToken);
+
         var studentExists = await _database.Students
             .AsNoTracking()
             .AnyAsync(
@@ -474,7 +477,14 @@ public sealed class StudentService : IStudentService
                 "The student does not have an enrolment for the current academic session.");
         }
 
-        if (enrollment.ClassGroupId != classGroup.Id && request.EnrollmentDate > enrollment.EnrollmentDate)
+        if (request.EnrollmentDate < currentSession.StartDate || request.EnrollmentDate > currentSession.EndDate)
+            throw new InvalidOperationException("Placement date must be within the current session.");
+        if (enrollment.ClassGroupId != classGroup.Id && request.EnrollmentDate <= enrollment.EnrollmentDate)
+            throw new InvalidOperationException("Transfer date must follow the existing placement date to preserve placement history.");
+        if (enrollment.ClassGroupId == classGroup.Id && request.EnrollmentDate != enrollment.EnrollmentDate)
+            throw new InvalidOperationException("Changing an existing placement date requires an audited correction.");
+
+        if (enrollment.ClassGroupId != classGroup.Id)
         {
             await SubjectOfferingHistory.CaptureClosedTermsAsync(_database, tenantId, enrollment.ClassGroupId,
                 enrollment.AcademicSessionId, request.EnrollmentDate, cancellationToken);
@@ -506,6 +516,7 @@ public sealed class StudentService : IStudentService
         await _database.SaveChangesAsync(
             cancellationToken);
 
+        await transaction.CommitAsync(cancellationToken);
         return await GetRequiredStudentAsync(
             studentId,
             cancellationToken);

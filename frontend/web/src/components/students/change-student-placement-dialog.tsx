@@ -265,6 +265,7 @@ export function ChangeStudentPlacementDialog({
               </label>
 
               <select
+                aria-label="Class"
                 value={classGroupId}
                 onChange={(event) =>
                   setClassGroupId(
@@ -293,6 +294,7 @@ export function ChangeStudentPlacementDialog({
               </label>
 
               <Input
+                aria-label="Effective placement date"
                 type="date"
                 value={enrollmentDate}
                 onChange={(event) =>
@@ -304,7 +306,7 @@ export function ChangeStudentPlacementDialog({
               />
 
               <p className="text-xs text-muted-foreground">
-                Enter the date the student joined the school.
+                Enter the date the new class placement takes effect. Previous placements are retained.
               </p>
             </div>
 
