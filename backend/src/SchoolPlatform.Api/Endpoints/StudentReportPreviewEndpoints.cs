@@ -175,17 +175,43 @@ public static class StudentReportPreviewEndpoints
                 CommentInput? input;
                 try { input = await request.ReadFromJsonAsync<CommentInput>(cancellationToken); }
                 catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
-                if (input?.PrincipalComment is not null)
+                if (input?.PrincipalComment is not null && (!canEditPrincipalComment || input.Comment is not null || input.Details is not null))
+                    return Results.Forbid();
+                if (input?.PrincipalComment is null && !canEditComment) return Results.Forbid();
+                // Old clients cannot supply the revisions they loaded. Reject rather
+                // than silently overwrite a colleague's more recent work.
+                if (input?.CheckRevision != true)
+                    return Results.Conflict(new { error = "This form is out of date. Reload before saving report details." });
+                await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+                // Serialize first writes as well as updates, including two forms with null revisions.
+                if (database.Database.IsNpgsql())
+                    await database.Database.ExecuteSqlInterpolatedAsync($"""
+                        SELECT "Id" FROM students WHERE "TenantId" = {tenantId} AND "Id" = {studentId} FOR UPDATE
+                        """, cancellationToken);
+                async Task<ReportRevision?> LatestRevision(string action) => await database.AuditLogs.AsNoTracking()
+                    .Where(x => x.TenantId == tenantId && x.Action == action && x.EntityId == studentId)
+                    .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+                    .Select(x => new ReportRevision(x.Id, x.CreatedAtUtc)).FirstOrDefaultAsync(cancellationToken);
+                if (input.PrincipalComment is not null)
                 {
-                    if (!canEditPrincipalComment || input.Comment is not null || input.Details is not null) return Results.Forbid();
+                    var principalRevision = await LatestRevision(principalScope);
+                    if (principalRevision?.Id != input.ExpectedPrincipalRevision)
+                        return Results.Conflict(new { error = "Principal comment changed since this form was opened. Reload before saving." });
                     if (input.PrincipalComment.Length > 1200 || input.PrincipalComment.Count(c => c == '\n') > 8)
                         return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
-                    database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, principalScope, "StudentReport", studentId,
-                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.PrincipalComment.Trim())));
+                    var principalChange = new AuditLog(tenantId, currentUser.UserId, principalScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.PrincipalComment.Trim()));
+                    principalChange.EnsureCreatedAfter(principalRevision?.CreatedAtUtc);
+                    database.AuditLogs.Add(principalChange);
                     await database.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
                     return Results.NoContent();
                 }
-                if (!canEditComment) return Results.Forbid();
+                var teacherRevision = await LatestRevision(commentScope);
+                var detailsRevision = input.Details is null ? null : await LatestRevision(detailsScope);
+                if (teacherRevision?.Id != input.ExpectedTeacherRevision ||
+                    (input.Details is not null && detailsRevision?.Id != input.ExpectedDetailsRevision))
+                    return Results.Conflict(new { error = "Teacher comment or report details changed since this form was opened. Reload before saving." });
                 if (input?.Comment is null || input.Comment.Length > 1200 || input.Comment.Count(c => c == '\n') > 8)
                     return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
                 if (input.Details is { } details)
@@ -195,26 +221,31 @@ public static class StudentReportPreviewEndpoints
                         (details.SchoolOpened is int opened && ((details.Present ?? 0) + (details.Absent ?? 0) > opened)) ||
                         (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 3)))
                         return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 3." });
-                    database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
-                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(details)));
+                    var detailsChange = new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(details));
+                    detailsChange.EnsureCreatedAfter(detailsRevision?.CreatedAtUtc);
+                    database.AuditLogs.Add(detailsChange);
                 }
-                database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
-                    newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim())));
+                var teacherChange = new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
+                    newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim()));
+                teacherChange.EnsureCreatedAfter(teacherRevision?.CreatedAtUtc);
+                database.AuditLogs.Add(teacherChange);
                 await database.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return Results.NoContent();
             }
-            var commentJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            var commentRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == commentScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var teacherComment = commentJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentJson);
-            var principalJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var teacherComment = commentRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentRow.NewValuesJson);
+            var principalRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == principalScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var principalComment = principalJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(principalJson);
-            var detailsJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var principalComment = principalRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(principalRow.NewValuesJson);
+            var detailsRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == detailsScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var reportDetails = detailsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsJson);
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var reportDetails = detailsRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsRow.NewValuesJson);
             var gradeJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
@@ -497,7 +528,10 @@ public static class StudentReportPreviewEndpoints
                 academicTermName = chosen.Name,
                 termEnds = chosen.EndDate,
                 teacherComment,
+                teacherRevision = (Guid?)commentRow?.Id,
+                detailsRevision = (Guid?)detailsRow?.Id,
                 principalComment,
+                principalRevision = (Guid?)principalRow?.Id,
                 canEditPrincipalComment,
                 gradeBands,
                 schoolOpened = reportDetails?.SchoolOpened,
@@ -552,7 +586,9 @@ public static class StudentReportPreviewEndpoints
     private static readonly HashSet<string> RatingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others",
         "Leadership", "Helping others", "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance",
         "Speaking/writing", "Relationship with teachers", "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"];
-    private sealed record CommentInput(string? Comment, ReportDetails? Details, string? PrincipalComment);
+    private sealed record ReportRevision(Guid Id, DateTime CreatedAtUtc);
+    private sealed record CommentInput(string? Comment, ReportDetails? Details, string? PrincipalComment,
+        bool? CheckRevision, Guid? ExpectedTeacherRevision, Guid? ExpectedDetailsRevision, Guid? ExpectedPrincipalRevision);
     private sealed record ReportDetails(int? SchoolOpened, int? Present, int? Absent, Dictionary<string, int>? Ratings);
 
     private static string Grade(decimal percent) => percent >= 70m ? "A" :

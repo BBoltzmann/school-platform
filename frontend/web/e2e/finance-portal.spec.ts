@@ -544,9 +544,16 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   const term = fixture.termId;
   const preview = `/api/students/${id}/report-preview?academicTermId=${term}`;
   const note = "Synthetic report comment: demonstrates steady progress.";
-  expect((await page.request.put(preview, { data: { comment: note, details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:3}} } })).status()).toBe(204);
+  const initiallyLoaded = await (await page.request.get(preview)).json();
+  const initialEdit = { comment: note, checkRevision: true, expectedTeacherRevision: initiallyLoaded.teacherRevision,
+    expectedDetailsRevision: initiallyLoaded.detailsRevision, details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:3}} };
+  expect((await page.request.put(preview, { data: initialEdit })).status()).toBe(204);
+  expect((await page.request.put(preview, { data: {...initialEdit, comment:"Stale teacher form", details:{schoolOpened:90,present:1,absent:0,ratings:{Neatness:1}}} })).status()).toBe(409);
+  expect((await page.request.put(preview, { data: { comment:"Old client without revision" } })).status()).toBe(409);
   const principalNote = "Synthetic principal observation: Keep up the good work.";
-  expect((await page.request.put(preview, { data: { principalComment: principalNote } })).status()).toBe(204);
+  const principalEdit = { principalComment: principalNote, checkRevision: true, expectedPrincipalRevision: initiallyLoaded.principalRevision };
+  expect((await page.request.put(preview, { data: principalEdit })).status()).toBe(204);
+  expect((await page.request.put(preview, { data: {...principalEdit, principalComment:"Stale principal form"} })).status()).toBe(409);
   const reportResponse = await page.request.get(preview);
   expect(reportResponse.ok()).toBeTruthy();
   const report = await reportResponse.json();
@@ -554,6 +561,17 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   expect(report.principalComment).toBe(principalNote);
   expect(report.present).toBe(98);
   expect(report.ratings.Neatness).toBe(3);
+  const concurrent = { checkRevision:true, expectedTeacherRevision:report.teacherRevision, expectedDetailsRevision:report.detailsRevision,
+    details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:3}} };
+  const competing = await Promise.all([
+    page.request.put(preview, {data:{...concurrent, comment:"First concurrent fictional observation"}}),
+    page.request.put(preview, {data:{...concurrent, comment:"Second concurrent fictional observation"}}),
+  ]);
+  expect(competing.map(response=>response.status()).sort()).toEqual([204,409]);
+  const reloaded = await (await page.request.get(preview)).json();
+  expect(["First concurrent fictional observation", "Second concurrent fictional observation"]).toContain(reloaded.teacherComment);
+  expect(reloaded.principalComment).toBe(principalNote);
+  expect(reloaded.ratings.Neatness).toBe(3);
   const scale = `/api/reports/terms/${term}/grade-scale`;
   expect((await page.request.put(scale,{data:[{minimum:50,grade:"A",description:"Invalid gap"}]})).status()).toBe(400);
   const bands = [{minimum:75,grade:"A",description:"Excellent"},{minimum:0,grade:"B",description:"Developing"}];

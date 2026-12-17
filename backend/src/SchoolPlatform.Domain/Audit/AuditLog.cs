@@ -26,6 +26,15 @@ public sealed class AuditLog : TenantEntity
         NewValuesJson = newValuesJson;
     }
 
+    // Audit revisions used as optimistic concurrency tokens must sort after
+    // the previous committed revision, even across hosts with clock skew.
+    // PostgreSQL timestamps have microsecond precision (10 .NET ticks).
+    public void EnsureCreatedAfter(DateTime? previous)
+    {
+        if (previous.HasValue && CreatedAtUtc < previous.Value.AddTicks(10))
+            CreatedAtUtc = previous.Value.AddTicks(10);
+    }
+
     public Guid? UserId { get; private set; }
 
     public string Action { get; private set; } = string.Empty;

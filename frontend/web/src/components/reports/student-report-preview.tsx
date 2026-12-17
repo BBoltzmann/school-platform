@@ -76,6 +76,9 @@ type Report = {
   canGenerateOfficial: boolean;
   teacherComment?: string;
   principalComment?: string;
+  teacherRevision: string | null;
+  detailsRevision: string | null;
+  principalRevision: string | null;
   canEditPrincipalComment?: boolean;
   schoolOpened?: number | null;
   present?: number | null;
@@ -189,7 +192,8 @@ export function StudentReportPreview({
     setError(null);
     try {
       const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview?academicTermId=${encodeURIComponent(report.academicTermId)}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment, details: {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment, checkRevision: true, expectedTeacherRevision: report.teacherRevision,
+          expectedDetailsRevision: report.detailsRevision, details: {
           ...Object.fromEntries(Object.entries(attendance).map(([key,value])=>[key,value === "" ? null : Number(value)])),
           ratings: Object.fromEntries(Object.entries(ratings).filter(([,value])=>value>0)),
         } }),
@@ -206,7 +210,7 @@ export function StudentReportPreview({
     setError(null);
     try {
       const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview?academicTermId=${encodeURIComponent(report.academicTermId)}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ principalComment }),
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ principalComment, checkRevision: true, expectedPrincipalRevision: report.principalRevision }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save principal comment.");
       await load(report.academicTermId, new AbortController().signal);

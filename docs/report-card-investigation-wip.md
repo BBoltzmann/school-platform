@@ -18,3 +18,9 @@ For the exact affected class/session/term/subject, provide redacted IDs or consi
 ## Release blockers
 
 Restore and persist all requested report fields with appropriate role controls; implement final class/subject rankings with approved tie and incomplete rules and correct historical cohort; unify final calculations across gradebook and all reports; diagnose and fix grade-key persistence and teacher entry with integration tests; verify the exact assessment mapping; confirm branding and domain scale; generate and visually inspect a realistic full-load A4 proof including comments and ratings; run disposable-PostgreSQL API/browser regressions and review CI. Existing one-page PDF tests only assert page count and dimensions, not legibility or clipping. No migration is included.
+
+## Report-detail concurrency draft
+
+Report comment/detail PUTs now require `checkRevision` and the revisions returned by GET. PostgreSQL serializes writes using a tenant-scoped student-row lock; stale teacher/details or principal revisions return 409 instead of appending a conflicting record. The browser test exercises old and concurrent fictional forms. No schema migration is needed: existing audit records retain their IDs and data. This protects these report-detail PUTs only, not score sheets or grade-key writes.
+
+**Compatibility/release:** older browser forms and API clients without revisions receive 409 and must reload after the new frontend is available. Do not claim uninterrupted mixed-version writes: while old server instances remain live they do not enforce the new check. A future rollout must drain old API instances before allowing report editing, then deploy compatible frontend and verify, with a maintenance window if necessary. Rollback to the old server removes this protection; stop edits before rollback and reconcile any changes. Production rollout still requires approval.
