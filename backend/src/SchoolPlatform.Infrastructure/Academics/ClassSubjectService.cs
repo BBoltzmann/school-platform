@@ -17,7 +17,16 @@ public sealed class ClassSubjectService(SchoolPlatformDbContext database, ITenan
         var subjects = classGroup.UsesCustomSubjectOffering
             ? await database.ClassSubjects.AsNoTracking().Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.IsActive && x.Subject.IsActive).OrderBy(x => x.Subject.Name).Select(x => new ClassSubjectResult(x.Id, x.SubjectId, x.Subject.Name, x.Subject.Code)).ToListAsync(cancellationToken)
             : await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && x.IsActive && assignedIds.Contains(x.Id)).OrderBy(x => x.Name).Select(x => new ClassSubjectResult(Guid.Empty, x.Id, x.Name, x.Code)).ToListAsync(cancellationToken);
-        return new(classGroup.Id, classGroup.UsesCustomSubjectOffering, subjects);
+        // Keep the established active offering list unchanged for existing callers.
+        // The catalog is informational, including inactive subjects and their stored class flag.
+        var classFlags = classGroup.UsesCustomSubjectOffering
+            ? await database.ClassSubjects.AsNoTracking().Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId && x.IsActive)
+                .Select(x => x.SubjectId).ToArrayAsync(cancellationToken)
+            : assignedIds;
+        var catalog = (await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId)
+            .Select(x => new { x.Id, x.IsActive }).ToListAsync(cancellationToken))
+            .Select(x => new ClassSubjectCatalogResult(x.Id, x.IsActive, classFlags.Contains(x.Id))).ToArray();
+        return new(classGroup.Id, classGroup.UsesCustomSubjectOffering, subjects, catalog);
     }
 
     public async Task<ClassSubjectOfferingResult> SetAsync(Guid classGroupId, SetClassSubjectsRequest request, CancellationToken cancellationToken = default)
@@ -30,9 +39,11 @@ public sealed class ClassSubjectService(SchoolPlatformDbContext database, ITenan
         if (subjects.Count != ids.Length) throw new InvalidOperationException("One or more subjects were not found for this school.");
         await SubjectOfferingHistory.CaptureClosedTermsAsync(database, tenantId, classGroupId, null,
             DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
-        var existing = await database.ClassSubjects.Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId).ToListAsync(cancellationToken);
+        var existing = await database.ClassSubjects.Include(x => x.Subject).Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId).ToListAsync(cancellationToken);
         var requested = ids.ToHashSet();
-        var removed = existing.Where(x => !requested.Contains(x.SubjectId)).ToList();
+        // The editor only submits active subjects; an unrelated edit must not
+        // erase the stored offering state of an inactive catalog subject.
+        var removed = existing.Where(x => x.Subject.IsActive && !requested.Contains(x.SubjectId)).ToList();
         if (removed.Count > 0)
         {
             foreach (var offering in removed)

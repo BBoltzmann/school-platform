@@ -133,6 +133,28 @@ public sealed class PostgresTimetableTests
         Assert.Equal(2, await db.ClassSubjects.CountAsync(x => x.ClassGroupId == fixture.ClassId));
     }
     [PostgresTimetableFact]
+    public async Task InactiveCatalogSubjectRemainsVisibleAndUnchangedWhenOtherOfferingsAreSaved()
+    {
+        await using var fixture = new PostgresTimetableFixture();
+        await fixture.InitializeAsync(members: 2);
+        await using var db = fixture.Open();
+        var group = await db.ClassGroups.SingleAsync(x => x.Id == fixture.ClassId);
+        group.SetSubjectOfferingMode(true);
+        await db.SaveChangesAsync();
+        var inactive = fixture.SubjectIds[1];
+        await db.Subjects.Where(x => x.Id == inactive).ExecuteUpdateAsync(set => set.SetProperty(x => x.IsActive, false));
+        var service = new SchoolPlatform.Infrastructure.Academics.ClassSubjectService(db, fixture);
+        var initial = await service.GetAsync(fixture.ClassId);
+        var row = Assert.Single(initial.Catalog, x => x.SubjectId == inactive);
+        Assert.False(row.IsActive);
+        Assert.True(row.OfferingEnabled);
+        Assert.DoesNotContain(initial.Subjects, x => x.SubjectId == inactive);
+        await service.SetAsync(fixture.ClassId, new SetClassSubjectsRequest([fixture.SubjectIds[0]]));
+        Assert.True(await db.ClassSubjects.Where(x => x.ClassGroupId == fixture.ClassId && x.SubjectId == inactive).Select(x => x.IsActive).SingleAsync());
+        Assert.True(await db.ParallelSubjectGroups.Where(x => x.Id == fixture.GroupId).Select(x => x.IsActive).SingleAsync());
+    }
+
+    [PostgresTimetableFact]
     public async Task MigrationPreservesRowsAcrossAllThreeFeatureMigrations()
     {
         await using var fixture = new PostgresTimetableFixture();

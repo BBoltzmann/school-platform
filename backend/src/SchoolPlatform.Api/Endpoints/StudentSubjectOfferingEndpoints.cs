@@ -38,7 +38,15 @@ public static class StudentSubjectOfferingEndpoints
             var reportingClass = archived?.ClassId ?? enrollment.ClassGroupId;
             var latest = changes.Where(x => x.ClassGroupId == reportingClass).GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First());
             var defaults = await SubjectOfferingHistory.ResolveDefaultsAsync(db, tid, reportingClass, enrollment.AcademicSessionId, term.Id, enrollment.UsesCustomSubjectOffering, ct);
-            var parallel = await ParallelSubjects(db, tid, enrollment.AcademicSessionId, reportingClass).ToArrayAsync(ct);
+            var memberships = await db.ParallelSubjectGroupMembers.AsNoTracking().Where(x => x.TenantId == tid &&
+                x.ClassSubject.TenantId == tid && x.ParallelSubjectGroup.TenantId == tid &&
+                (x.ParallelSubjectGroup.IsActive || x.ParallelSubjectGroup.IsDraft) &&
+                x.ParallelSubjectGroup.AcademicSessionId == enrollment.AcademicSessionId &&
+                x.ParallelSubjectGroup.ClassGroupId == reportingClass)
+                .Select(x => new { x.ParallelSubjectGroupId, x.ClassSubject.SubjectId }).ToArrayAsync(ct);
+            var choices = await db.StudentParallelSubjectChoices.AsNoTracking().Where(x => x.TenantId == tid &&
+                x.StudentId == studentId && x.AcademicSessionId == enrollment.AcademicSessionId && x.ClassGroupId == reportingClass)
+                .Select(x => new { x.ParallelSubjectGroupId, x.SubjectId }).ToArrayAsync(ct);
             var marked = await db.AcademicAssessmentScores.Where(x => x.TenantId == tid && x.StudentId == studentId && !x.IsVoided &&
                 x.AcademicAssessment.TenantId == tid && x.AcademicAssessment.AcademicTermId == term.Id && x.AcademicAssessment.ClassGroupId == reportingClass)
                 .Select(x => x.AcademicAssessment.SubjectId).Distinct().ToArrayAsync(ct);
@@ -46,13 +54,21 @@ public static class StudentSubjectOfferingEndpoints
             return Results.Ok(new { enrollments, enrollmentId = enrollment.Id, terms, termId = term.Id,
                 editable = archived is null && enrollment.IsCurrent && enrollment.IsActive && enrollment.studentActive && term.IsActive && term.EndDate >= today,
                 history = changes,
-                subjects = catalog.Where(x => x.IsActive || latest.ContainsKey(x.Id) || marked.Contains(x.Id)).Select(x =>
+                subjects = catalog.Select(x =>
                 {
                     var change = latest.GetValueOrDefault(x.Id);
                     var inherited = defaults.Contains(x.Id);
+                    var studentOffered = change?.Selection == "Include" || (change?.Selection != "Exclude" && inherited);
+                    var groups = memberships.Where(m => m.SubjectId == x.Id).Select(m => m.ParallelSubjectGroupId).Distinct().ToArray();
+                    // An existing group choice is evidence; marks alone are not an assignment.
+                    // A missing or conflicting choice stays unknown for authorized review.
+                    bool? takes = groups.Length == 0 ? studentOffered :
+                        (term.EndDate < today || archived is not null || groups.Any(g =>
+                            choices.Count(c => c.ParallelSubjectGroupId == g && memberships.Any(m =>
+                                m.ParallelSubjectGroupId == g && m.SubjectId == c.SubjectId)) != 1)) ? null :
+                        studentOffered && groups.All(g => choices.Any(c => c.ParallelSubjectGroupId == g && c.SubjectId == x.Id));
                     return new { x.Id, x.Name, x.IsActive, inherited, selection = change?.Selection ?? "Inherit", revision = change?.Id,
-                        offered = change?.Selection == "Include" || (change?.Selection != "Exclude" && inherited),
-                        isParallel = parallel.Contains(x.Id), hasMarks = marked.Contains(x.Id) };
+                        offered = studentOffered, takes, isParallel = groups.Length > 0, hasMarks = marked.Contains(x.Id) };
                 }) });
         });
 

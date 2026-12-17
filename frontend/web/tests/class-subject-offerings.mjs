@@ -125,3 +125,16 @@ test("parallel group management and effective timetable capacity are visible", (
   assert.match(requirements, /Parallel savings/);
   assert.match(requirements, /Timetable periods required/);
 });
+
+test("inactive subjects remain visible and cannot be accidentally edited", () => {
+  const manage = read("components/academics/class-subject-actions.tsx");
+  const student = read("components/students/student-subject-offerings.tsx");
+  const endpoint = read("../../../backend/src/SchoolPlatform.Api/Endpoints/StudentSubjectOfferingEndpoints.cs");
+  const service = read("../../../backend/src/SchoolPlatform.Infrastructure/Academics/ClassSubjectService.cs");
+  assert.match(manage, /const offered = subjects;/);
+  assert.match(manage, /disabled=\{saving \|\| !subject\.isActive\}/);
+  assert.match(manage, /Class offering enabled/);
+  assert.match(student, /reactivate in school subjects before adding/);
+  assert.match(endpoint, /subjects = catalog\.Select\(x =>/);
+  assert.match(service, /x\.Subject\.IsActive && !requested\.Contains/);
+});

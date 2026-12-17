@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
 type Selection = "Include" | "Exclude" | "Inherit";
-type Subject = { id: string; name: string; inherited: boolean; selection: Selection; revision: string | null; offered: boolean; isParallel: boolean; hasMarks: boolean; isActive: boolean };
+type Subject = { id: string; name: string; inherited: boolean; selection: Selection; revision: string | null; offered: boolean; takes: boolean | null; isParallel: boolean; hasMarks: boolean; isActive: boolean };
 type Offerings = {
   enrollmentId: string; termId: string; editable: boolean;
   enrollments: { id: string; className: string; sessionName: string }[];
@@ -67,7 +67,7 @@ export function StudentSubjectOfferings({ studentId, studentName }: { studentId:
       </div>
       {!data.editable && <p className="text-sm">This placement or term is read-only.</p>}
       <ul className="divide-y">{data.subjects.map(subject => <li key={subject.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-        <div><p className="text-sm font-medium">{subject.name}</p><p className="text-xs text-muted-foreground">{subject.isParallel ? "Managed by parallel subject choices" : subject.selection === "Include" ? "Individual addition" : subject.selection === "Exclude" ? "Individually removed" : subject.inherited ? "Class default" : "Not offered"}{subject.hasMarks && " · marks on file"}</p></div>
+        <div><p className="text-sm font-medium">{subject.name}</p><p className="text-xs text-muted-foreground">{subject.isActive ? "Active" : "Inactive"} · {subject.inherited ? "Class offers this subject" : "Not a class default"} · {subject.isParallel ? subject.takes === null ? "Student selection unconfirmed — review in assessment readiness" : subject.takes ? "Student takes this subject — parallel choice" : "Student does not take this subject — parallel choice" : subject.selection === "Include" ? "Individual addition" : subject.selection === "Exclude" ? "Individually removed" : subject.inherited ? "Class default" : "Not offered"}{subject.hasMarks && " · marks on file"}{!subject.isActive && " · reactivate in school subjects before adding"}</p></div>
         {data.editable && !subject.isParallel && <div className="flex gap-2">
           {(subject.offered || subject.isActive) && <Button variant="outline" size="sm" disabled={busy} onClick={() => change(subject, subject.offered ? "Exclude" : "Include")}>{subject.offered ? "Remove" : subject.selection === "Exclude" ? "Restore" : "Add"}</Button>}
           {subject.selection !== "Inherit" && <Button variant="ghost" size="sm" disabled={busy} onClick={() => change(subject, "Inherit")}>Use class default</Button>}
