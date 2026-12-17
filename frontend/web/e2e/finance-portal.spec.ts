@@ -498,3 +498,40 @@ test("next-session billing previews a class rate and repeat generation leaves ch
   expect(after.body.debitAdjustments - before.body.debitAdjustments).toBeCloseTo(balances.debitAmount, 2);
 
 });
+
+test("student subject overrides are isolated, revision checked, and protected", async ({ browser, page }) => {
+  await signIn(page, fixture.adminEmail, fixture.password, "admin");
+  const created = await page.request.post("/api/academics/subjects", { data: { name: "Individual Music", code: "IND-MUSIC", category: "Elective" } });
+  expect(created.ok()).toBeTruthy();
+  const subject = await created.json();
+  const path = `/api/students/${fixture.students.ada.id}/subject-offerings`;
+  await page.goto(`/app/${slug}/students/${fixture.students.ada.id}`);
+  await page.getByRole("button", { name: "Load subject offerings" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "Individual Music" });
+  await expect(row.getByText("Not offered", { exact: true })).toBeVisible();
+  page.once("dialog", dialog => dialog.accept("Fictional individual elective"));
+  await row.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(row.getByText("Individual addition", { exact: true })).toBeVisible();
+
+  const result = await (await page.request.get(path)).json();
+  const revision = result.subjects.find((item: { id: string }) => item.id === subject.id).revision;
+  const other = await (await page.request.get(`/api/students/${fixture.students.ayo.id}/subject-offerings`)).json();
+  expect(other.subjects.find((item: { id: string }) => item.id === subject.id).offered).toBe(false);
+  const change = { enrollmentId: result.enrollmentId, academicTermId: result.termId, subjectId: subject.id,
+    selection: "Exclude", expectedRevision: revision, reason: "Fictional withdrawal from elective" };
+  expect((await page.request.post(`/api/students/${fixture.students.ayo.id}/subject-offerings`, { data: change })).status()).toBe(404);
+  expect((await page.request.post(path, { data: { ...change, subjectId: crypto.randomUUID() } })).status()).toBe(400);
+  const writes = await Promise.all([page.request.post(path, { data: change }), page.request.post(path, { data: change })]);
+  expect(writes.map(response => response.status()).sort()).toEqual([200, 409]);
+  const updated = await (await page.request.get(path)).json();
+  expect(updated.history.filter((item: { subjectId: string }) => item.subjectId === subject.id)).toHaveLength(2);
+  const anotherTerm = await (await page.request.get(`${path}?termId=${fixture.termTwoId}`)).json();
+  expect(anotherTerm.subjects.find((item: { id: string }) => item.id === subject.id).selection).toBe("Inherit");
+  const teacherContext = await browser.newContext();
+  try {
+    const teacher = await teacherContext.newPage();
+    await signIn(teacher, fixture.teacherEmail, fixture.teacherPassword, "staff");
+    expect((await teacher.request.get(path)).status()).toBe(403);
+    expect((await teacher.request.post(path, { data: change })).status()).toBe(403);
+  } finally { await teacherContext.close(); }
+});
