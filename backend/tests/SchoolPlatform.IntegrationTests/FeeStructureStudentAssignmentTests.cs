@@ -902,6 +902,46 @@ public sealed class FeeStructureStudentAssignmentTests
         Assert.Equal(30000m, account.OutstandingBalance);
     }
 
+    [PostgresTimetableFact]
+    public async Task FailedTermReconciliationRollsBackEveryStructure()
+    {
+        using var factory = new AuthenticationFactory();
+        await factory.InitializeAsync();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var tenant = await db.Tenants.SingleAsync();
+        var session = new AcademicSession(tenant.Id, "Atomic audit", new(2029, 9, 1), new(2030, 7, 1), true);
+        var term = new AcademicTerm(tenant.Id, session.Id, "Atomic term", new(2029, 9, 1), new(2029, 12, 20), 1);
+        var campus = new Campus(tenant.Id, "Synthetic campus");
+        var level = new AcademicLevel(tenant.Id, "Atomic grade", "Junior", 1);
+        var group = new ClassGroup(tenant.Id, campus.Id, level.Id, "Atomic class");
+        var first = NewStudent(tenant.Id, "ATOMIC-A", "First");
+        var second = NewStudent(tenant.Id, "ATOMIC-B", "Second");
+        var one = new FeeStructure(tenant.Id, session.Id, term.Id, "First", "Class", group.Id);
+        var two = new FeeStructure(tenant.Id, session.Id, term.Id, "Second", "Class", group.Id);
+        var ordered = new[] { one, two }.OrderBy(x => x.Id).ToArray();
+        var item = new FeeItem(tenant.Id, "Atomic tuition", "ATOMIC", null);
+        db.AddRange(session, term, campus, level, group, first, second, one, two, item,
+            new StudentEnrollment(tenant.Id, first.Id, session.Id, level.Id, group.Id, new(2029, 9, 1), true),
+            new StudentEnrollment(tenant.Id, second.Id, session.Id, level.Id, group.Id, new(2029, 9, 1), true),
+            new FeeStructureLine(tenant.Id, ordered[0].Id, item.Id, 100m, true),
+            new FeeStructureLine(tenant.Id, ordered[1].Id, item.Id, 200m, true));
+        await db.SaveChangesAsync();
+        var fees = new FeesService(db, new FixedTenantContext(tenant.Id));
+        await fees.ReplaceAssignedStudentsAsync(ordered[0].Id, new([first.Id]));
+        await fees.ReplaceAssignedStudentsAsync(ordered[1].Id, new([second.Id]));
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE student_fee_charges ADD CONSTRAINT fixture_reject_second_bill CHECK ("Amount" <> 200);
+            """);
+        await Assert.ThrowsAsync<DbUpdateException>(() => fees.ReconcileTermFeesAsync(term.Id));
+        Assert.False(await db.StudentFeeCharges.AsNoTracking().AnyAsync(x => x.AcademicTermId == term.Id));
+        db.ChangeTracker.Clear();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE student_fee_charges DROP CONSTRAINT fixture_reject_second_bill");
+        var result = await fees.ReconcileTermFeesAsync(term.Id);
+        Assert.Equal(2, result.ChargesCreated);
+        Assert.Equal(300m, await db.StudentFeeCharges.Where(x => x.AcademicTermId == term.Id && x.IsActive).SumAsync(x => x.Amount));
+    }
+
     private static Student NewStudent(Guid tenantId, string admissionNumber, string firstName) =>
         new(
             tenantId,

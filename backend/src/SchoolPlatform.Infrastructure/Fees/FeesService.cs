@@ -700,7 +700,7 @@ public sealed class FeesService : IFeesService
                 x.FeeStructureId.HasValue &&
                 x.FeeStructureLineId.HasValue)
             .ToListAsync(cancellationToken);
-        var activeCharges = generatedCharges.Where(x => x.IsActive).ToList();
+        var activeChargesByStudent = generatedCharges.Where(x => x.IsActive).ToLookup(x => x.StudentId);
         // Historical charges for a former student stay on the ledger even if
         // the student's fee-structure assignment has subsequently been removed.
         // Do not create new charges for that student when a structure is edited.
@@ -737,12 +737,12 @@ public sealed class FeesService : IFeesService
             {
                 // Enrollment/status changes are not permission to cancel a debt.
                 // Do not change any active historical charge, paid or unpaid.
-                retained += activeCharges.Count(x => x.StudentId == studentId);
+                retained += activeChargesByStudent[studentId].Count();
                 continue;
             }
 
             var expectedLines = expected.GetValueOrDefault(studentId, []);
-            var studentCharges = activeCharges.Where(x => x.StudentId == studentId).ToList();
+            var studentCharges = activeChargesByStudent[studentId];
             var expectedKeys = expectedLines
                 .Select(x => (x.StructureId, LineId: x.Line.Id))
                 .ToHashSet();
@@ -825,9 +825,13 @@ public sealed class FeesService : IFeesService
             throw new InvalidOperationException("Academic term was not found.");
         }
 
+        // The caller gets a single term result: failed later structures must not leave
+        // earlier structures committed. Each inner SaveChanges joins this transaction.
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
         var structureIds = await _database.FeeStructures
             .AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.AcademicTermId == academicTermId && x.IsActive)
+            .OrderBy(x => x.Id)
             .Select(x => x.Id)
             .ToListAsync(cancellationToken);
 
@@ -836,6 +840,8 @@ public sealed class FeesService : IFeesService
         {
             summaries.Add(await GenerateChargesAsync(structureId, cancellationToken));
         }
+
+        await transaction.CommitAsync(cancellationToken);
 
         return new ReconcileTermFeesResult(
             academicTermId,
