@@ -80,3 +80,16 @@ test('saved zero, missing exam and displayed fractional boundary remain distinct
   assert.equal(rounded.total,70);
   assert.equal(rounded.grade,'A1');
 });
+
+test('PDF contains independent teacher and principal comments in that order', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const bytes = await renderReportCards([{...toReportCard(regular), teacherComment:'Teacher observation alpha', principalComment:'Principal observation beta'}]);
+  const raw = Buffer.from(bytes).toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
+    try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
+  }).join('\n');
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1')).join('\n');
+  assert.ok(text.includes('Teacher observation alpha'));
+  assert.ok(text.includes('Principal observation beta'));
+  assert.ok(text.indexOf('Teacher observation alpha') < text.indexOf('Principal observation beta'));
+});

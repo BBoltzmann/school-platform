@@ -165,12 +165,27 @@ public static class StudentReportPreviewEndpoints
             var commentScope = $"report.teacher_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
             var canEditComment = currentUser.HasPermission("students.update");
             var detailsScope = $"report.student_details:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            var principalScope = $"report.principal_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            // The existing role model has no principal or class-teacher designation.
+            // Keep principal sign-off restricted to academic administrators; don't infer it from an assignment.
+            var canEditPrincipalComment = currentUser.HasPermission("academics.configure");
             if (HttpMethods.IsPut(request.Method))
             {
-                if (!canEditComment || !academicTermId.HasValue) return Results.Forbid();
+                if (!academicTermId.HasValue) return Results.Forbid();
                 CommentInput? input;
                 try { input = await request.ReadFromJsonAsync<CommentInput>(cancellationToken); }
                 catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+                if (input?.PrincipalComment is not null)
+                {
+                    if (!canEditPrincipalComment || input.Comment is not null || input.Details is not null) return Results.Forbid();
+                    if (input.PrincipalComment.Length > 1200 || input.PrincipalComment.Count(c => c == '\n') > 8)
+                        return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
+                    database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, principalScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.PrincipalComment.Trim())));
+                    await database.SaveChangesAsync(cancellationToken);
+                    return Results.NoContent();
+                }
+                if (!canEditComment) return Results.Forbid();
                 if (input?.Comment is null || input.Comment.Length > 1200 || input.Comment.Count(c => c == '\n') > 8)
                     return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
                 if (input.Details is { } details)
@@ -192,6 +207,10 @@ public static class StudentReportPreviewEndpoints
                 x.Action == commentScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
             var teacherComment = commentJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentJson);
+            var principalJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == principalScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var principalComment = principalJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(principalJson);
             var detailsJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == detailsScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
@@ -477,6 +496,8 @@ public static class StudentReportPreviewEndpoints
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
                 teacherComment,
+                principalComment,
+                canEditPrincipalComment,
                 gradeBands,
                 schoolOpened = reportDetails?.SchoolOpened,
                 present = reportDetails?.Present,
@@ -527,9 +548,10 @@ public static class StudentReportPreviewEndpoints
 
     private const string GradeScaleAction = "report.grade_scale.configured";
     private sealed record GradeBand(decimal Minimum, string Grade, string Description);
-    private static readonly HashSet<string> RatingKeys = ["Neatness", "Politeness", "Cooperation with others", "Health",
-        "Attitude to school work", "Attentiveness", "Relationship with teachers", "Verbal fluency", "Games", "Sports"];
-    private sealed record CommentInput(string? Comment, ReportDetails? Details);
+    private static readonly HashSet<string> RatingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others",
+        "Leadership", "Helping others", "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance",
+        "Speaking/writing", "Relationship with teachers", "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"];
+    private sealed record CommentInput(string? Comment, ReportDetails? Details, string? PrincipalComment);
     private sealed record ReportDetails(int? SchoolOpened, int? Present, int? Absent, Dictionary<string, int>? Ratings);
 
     private static string Grade(decimal percent) => percent >= 70m ? "A" :

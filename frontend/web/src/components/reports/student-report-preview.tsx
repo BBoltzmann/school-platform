@@ -75,6 +75,8 @@ type Report = {
   problems: string[];
   canGenerateOfficial: boolean;
   teacherComment?: string;
+  principalComment?: string;
+  canEditPrincipalComment?: boolean;
   schoolOpened?: number | null;
   present?: number | null;
   absent?: number | null;
@@ -84,8 +86,9 @@ type Report = {
   canEditComment?: boolean;
 };
 
-const ratingKeys = ["Neatness", "Politeness", "Cooperation with others", "Health", "Attitude to school work",
-  "Attentiveness", "Relationship with teachers", "Verbal fluency", "Games", "Sports"];
+const ratingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others", "Leadership", "Helping others",
+  "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance", "Speaking/writing", "Relationship with teachers",
+  "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"];
 const attendanceKeys = { schoolOpened:"Times school opened", present:"Times present", absent:"Times absent" } as const;
 
 function scoreText(value: number | null, maximum: number) {
@@ -113,6 +116,7 @@ export function StudentReportPreview({
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [gradeText, setGradeText] = useState("");
   const [comment, setComment] = useState("");
+  const [principalComment, setPrincipalComment] = useState("");
   const [saving, setSaving] = useState(false);
   const [choices, setChoices] = useState<Record<string, string>>({});
 
@@ -128,6 +132,7 @@ export function StudentReportPreview({
         setReport(result as Report);
         const r = result as Report;
         setComment(r.teacherComment ?? "");
+        setPrincipalComment(r.principalComment ?? "");
         setAttendance({schoolOpened:String(r.schoolOpened ?? ""),present:String(r.present ?? ""),absent:String(r.absent ?? "")});
         setRatings(r.ratings ?? {});
         setGradeText(r.gradeBands?.map(b=>`${b.minimum},${b.grade},${b.description}`).join("\n") ?? "");
@@ -192,6 +197,20 @@ export function StudentReportPreview({
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save teacher comment.");
       await load(report.academicTermId, new AbortController().signal);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save teacher comment."); }
+    finally { setSaving(false); }
+  }
+
+  async function savePrincipalComment() {
+    if (!report) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview?academicTermId=${encodeURIComponent(report.academicTermId)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ principalComment }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save principal comment.");
+      await load(report.academicTermId, new AbortController().signal);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save principal comment."); }
     finally { setSaving(false); }
   }
 
@@ -262,7 +281,7 @@ export function StudentReportPreview({
             {!pathname.includes("/teacher/") && <a href={classPdfUrl} target="_blank" rel="noopener noreferrer">Generate class PDF</a>}
           </div>
           {report.canEditComment && <div className="mt-4">
-            <label htmlFor="report-teacher-comment" className="block text-sm font-medium">Class Teacher’s Comment</label>
+            <label htmlFor="report-teacher-comment" className="block text-sm font-medium">Class Teacher’s Comment / Observation</label>
             <textarea id="report-teacher-comment" className="my-2 block w-full rounded-md border p-2" rows={3}
               maxLength={1200} value={comment} onChange={event => setComment(event.target.value)} />
             <details className="my-3">
@@ -279,6 +298,12 @@ export function StudentReportPreview({
               </div>
             </details>
             <Button variant="outline" onClick={() => void saveComment()} disabled={saving}>Save teacher comment and details</Button>
+          </div>}
+          {report.canEditPrincipalComment && <div className="mt-4">
+            <label htmlFor="report-principal-comment" className="block text-sm font-medium">Principal’s Comment / Observation</label>
+            <textarea id="report-principal-comment" className="my-2 block w-full rounded-md border p-2" rows={3}
+              maxLength={1200} value={principalComment} onChange={event => setPrincipalComment(event.target.value)} />
+            <Button variant="outline" onClick={() => void savePrincipalComment()} disabled={saving}>Save principal comment</Button>
           </div>}
           {report.canConfigureGradeScale && <details className="mt-3">
             <summary className="cursor-pointer text-sm">Configure grade key for this term</summary>

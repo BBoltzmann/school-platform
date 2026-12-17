@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, PageSizes } from "pdf-lib";
 
 export type Card = {
   studentName: string; admissionNumber: string; className: string; sessionName: string;
-  academicTermName: string; nextTermBegins?: string; classCount?: number; teacherComment?: string;
+  academicTermName: string; nextTermBegins?: string; classCount?: number; teacherComment?: string; principalComment?: string;
   schoolOpened?: number; present?: number; absent?: number; ratings?: Record<string, number>;
   subjects: { subjectName: string; ca: number | null; exam: number | null; total: number | null;
     maximum: number | null; previous?: number | null; grade?: string | null }[];
@@ -94,37 +94,42 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
       text(label,side+4,y+3,right-side-41,9,bold); text(value,right-34,y+3,30,9,bold,dark,true);
     });
     const domain = (title:string, keys:string[], x:number, y:number, w:number) => {
+      const rowHeight = Math.min(15, (657-y)/(keys.length+1));
       [title,...keys].forEach((key,i)=> {
-        const dy=y+i*15, label=w-72;
-        box(x,dy,label,15,i%2 ? stripe : blue); text(key,x+4,dy+2,label-8,10,i?normal:bold);
+        const dy=y+i*rowHeight, label=w-72;
+        box(x,dy,label,rowHeight,i%2 ? stripe : blue); text(key,x+4,dy+1,label-8,Math.min(10,rowHeight-2),i?normal:bold);
         for(let n=1;n<=3;n++) {
-          box(x+label+(n-1)*24,dy,24,15,i%2 ? rgb(1,1,1) : blue);
-          text(i ? card.ratings?.[key]===n ? "X" : "" : n,x+label+(n-1)*24,dy+2,24,10,bold,dark,true);
+          box(x+label+(n-1)*24,dy,24,rowHeight,i%2 ? rgb(1,1,1) : blue);
+          text(i ? card.ratings?.[key]===n ? "X" : "" : n,x+label+(n-1)*24,dy+1,24,Math.min(10,rowHeight-2),bold,dark,true);
         }
       });
     };
     const dy=Math.max(409,end+43);
-    domain("AFFECTIVE DOMAIN",["Neatness","Politeness","Cooperation with others","Health","Attitude to school work","Attentiveness","Relationship with teachers"],left,dy,305);
-    domain("PSYCHOMOTOR DOMAIN",["Verbal fluency","Games","Sports"],right-214,dy+12,214);
+    domain("AFFECTIVE DOMAIN",["Punctuality","Neatness","Politeness","Honesty","Cooperation with others","Leadership","Helping others","Emotional stability","Health","Attitude to school work","Attentiveness","Perseverance","Speaking/writing","Relationship with teachers"],left,dy,305);
+    domain("PSYCHOMOTOR DOMAIN",["Handling tools","Games","Sports","Drawing & painting","Musical skills","Verbal fluency"],right-214,dy+12,214);
     if (card.historicalMembershipUnconfirmed) text("Historical subject membership is unavailable for this period.",right-214,dy+77,214,9,italic);
-    box(left,665,right-left,75);
-    text("Class Teacher’s Comment:",left+6,670,right-left-12,10,bold);
-    const comment = safe(card.teacherComment ?? "—");
-    const wrap = (size: number) => {
-      const lines: string[] = []; let current = "";
-      for (const ch of comment) {
-        if (ch === "\n" || normal.widthOfTextAtSize(current + ch,size)>right-left-14) {
-          const gap = ch === "\n" ? -1 : current.lastIndexOf(" ");
-          lines.push(gap>0 ? current.slice(0,gap) : current);
-          current = ch === "\n" ? "" : (gap>0 ? current.slice(gap+1) : "") + ch;
-        } else current += ch;
-      }
-      return [...lines,current];
+    const commentBox = (label: string, value: string | undefined, y: number) => {
+      box(left,y,right-left,37);
+      text(label,left+6,y+3,right-left-12,9,bold);
+      const comment = safe(value ?? "—");
+      const wrap = (size: number) => {
+        const lines: string[] = []; let current = "";
+        for (const ch of comment) {
+          if (ch === "\n" || normal.widthOfTextAtSize(current + ch,size)>right-left-14) {
+            const gap = ch === "\n" ? -1 : current.lastIndexOf(" ");
+            lines.push(gap>0 ? current.slice(0,gap) : current);
+            current = ch === "\n" ? "" : (gap>0 ? current.slice(gap+1) : "") + ch;
+          } else current += ch;
+        }
+        return [...lines,current];
+      };
+      let size=9, lines=wrap(size);
+      while (lines.length*(size+1)>23 && size>4) { size-=.25; lines=wrap(size); }
+      if (lines.length*(size+1)>23) throw new Error(`${label} exceeds the available report area.`);
+      lines.forEach((line,i)=>text(line,left+6,y+14+i*(size+1),right-left-12,size));
     };
-    let size=10, lines=wrap(size);
-    while (lines.length*(size+1)>52 && size>4) { size-=.25; lines=wrap(size); }
-    if (lines.length*(size+1)>52) throw new Error("Teacher comment exceeds the available report area.");
-    lines.forEach((s,i)=>text(s,left+6,684+i*(size+1),right-left-12,size));
+    commentBox("Class Teacher’s Comment / Observation:",card.teacherComment,665);
+    commentBox("Principal’s Comment / Observation:",card.principalComment,702);
     rule(left+11,781,left+185); rule(right-205,781,right-13);
     text("Class Teacher’s Signature",left+11,786,174,10,bold,dark,true);
     text("Principal’s Signature & Stamp",right-205,786,192,10,bold,dark,true);

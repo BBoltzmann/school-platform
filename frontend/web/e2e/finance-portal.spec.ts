@@ -545,10 +545,13 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   const preview = `/api/students/${id}/report-preview?academicTermId=${term}`;
   const note = "Synthetic report comment: demonstrates steady progress.";
   expect((await page.request.put(preview, { data: { comment: note, details:{schoolOpened:100,present:98,absent:2,ratings:{Neatness:3}} } })).status()).toBe(204);
+  const principalNote = "Synthetic principal observation: Keep up the good work.";
+  expect((await page.request.put(preview, { data: { principalComment: principalNote } })).status()).toBe(204);
   const reportResponse = await page.request.get(preview);
   expect(reportResponse.ok()).toBeTruthy();
   const report = await reportResponse.json();
   expect(report.teacherComment).toBe(note);
+  expect(report.principalComment).toBe(principalNote);
   expect(report.present).toBe(98);
   expect(report.ratings.Neatness).toBe(3);
   const scale = `/api/reports/terms/${term}/grade-scale`;
