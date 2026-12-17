@@ -1374,10 +1374,35 @@ public sealed class FeesService : IFeesService
     public async Task<FeePaymentResult> RecordPaymentAsync(
         Guid studentId,
         RecordFeePaymentRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? actorId = null)
     {
         var tenantId =
             _tenantContext.TenantId;
+
+        if (request.IdempotencyKey == Guid.Empty)
+            throw new InvalidOperationException("Payment request key cannot be empty.");
+        if (request.Amount <= 0 || decimal.Round(request.Amount, 2) != request.Amount || request.Amount >= 10_000_000_000_000_000m)
+            throw new InvalidOperationException("Enter a positive payment amount with at most two decimal places.");
+
+        // The existing unique (tenant, receipt number) index is the retry arbiter.
+        var receiptNumber = request.IdempotencyKey is Guid key
+            ? $"RCPT-R-{key:N}"
+            : $"RCPT-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+        async Task<FeePaymentResult?> FindReplayAsync()
+        {
+            if (!request.IdempotencyKey.HasValue) return null;
+            var existing = await _database.FeePayments.AsNoTracking().SingleOrDefaultAsync(
+                x => x.TenantId == tenantId && x.ReceiptNumber == receiptNumber, cancellationToken);
+            if (existing is null) return null;
+            static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+            if (existing.StudentId != studentId || existing.AcademicTermId != request.AcademicTermId ||
+                existing.Amount != request.Amount || existing.PaymentMethod != Clean(request.PaymentMethod) ||
+                existing.Reference != Clean(request.Reference) || existing.Notes != Clean(request.Notes))
+                throw new InvalidOperationException("This payment request key is already in use for a different payment.");
+            return await BuildPaymentReceiptAsync(existing, cancellationToken);
+        }
+        if (await FindReplayAsync() is { } replay) return replay;
 
         var sessionId =
             await GetCurrentSessionIdAsync(
@@ -1408,15 +1433,6 @@ public sealed class FeesService : IFeesService
                 throw new InvalidOperationException(
                     "Inactive students may only pay an existing outstanding balance. Review their ledger first.");
         }
-
-        if (request.Amount <= 0)
-        {
-            throw new InvalidOperationException(
-                "Payment amount must be greater than zero.");
-        }
-
-        var receiptNumber =
-            $"RCPT-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
 
         var payment =
             new FeePayment(
@@ -1480,11 +1496,23 @@ public sealed class FeesService : IFeesService
             remaining -= allocation;
         }
 
-        await _database.SaveChangesAsync(
-            cancellationToken);
+        _database.AuditLogs.Add(new AuditLog(tenantId, actorId, "finance.payment.recorded", nameof(FeePayment), payment.Id,
+            newValuesJson: JsonSerializer.Serialize(new { studentId, sessionId, request.AcademicTermId,
+                payment.Amount, payment.ReceiptNumber, Allocated = payment.Amount - remaining })));
+        try { await _database.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException) when (request.IdempotencyKey.HasValue)
+        {
+            // SaveChanges is transactional. Discard rolled-back changes before checking the winning request.
+            _database.ChangeTracker.Clear();
+            if (await FindReplayAsync() is { } concurrentReplay) return concurrentReplay;
+            throw;
+        }
+        return await BuildPaymentReceiptAsync(payment, cancellationToken);
+    }
 
-        var allocated =
-            request.Amount - remaining;
+    private async Task<FeePaymentResult> BuildPaymentReceiptAsync(FeePayment payment, CancellationToken cancellationToken)
+    {
+        var tenantId = payment.TenantId;
         var receiptAllocations = await _database.FeePaymentAllocations
             .AsNoTracking()
             .Include(x => x.StudentFeeCharge)
@@ -1527,13 +1555,13 @@ public sealed class FeesService : IFeesService
         return new FeePaymentResult(
             payment.Id,
             payment.Amount,
-            allocated,
-            remaining,
+            receiptAllocations.Sum(x => x.Amount),
+            payment.Amount - receiptAllocations.Sum(x => x.Amount),
             payment.PaymentMethod,
             payment.ReceiptNumber,
             payment.Reference,
             payment.Notes,
-            false,
+            payment.IsReversed,
             payment.CreatedAtUtc,
             allocationResults);
     }

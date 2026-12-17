@@ -50,7 +50,8 @@ public sealed record RecordFeePaymentRequest(
     decimal Amount,
     string PaymentMethod,
     string? Reference,
-    string? Notes);
+    string? Notes,
+    Guid? IdempotencyKey = null);
 
 public sealed record ReverseFeePaymentRequest(
     string Reason);

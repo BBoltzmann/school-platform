@@ -350,7 +350,7 @@ public static class FeesEndpoints
                     () => service.RecordPaymentAsync(
                         studentId,
                         request,
-                        cancellationToken));
+                        cancellationToken, currentUser.UserId));
             });
 
         group.MapPost(

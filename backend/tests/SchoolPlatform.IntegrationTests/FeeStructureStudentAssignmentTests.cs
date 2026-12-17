@@ -609,7 +609,15 @@ public sealed class FeeStructureStudentAssignmentTests
         await service.ReplaceAssignedStudentsAsync(structure.Id, new([student.Id]));
         var charge = await service.AddOptionalFeeComponentAsync(student.Id, new(term.Id, line.Id, 15000m));
 
-        var first = await service.RecordPaymentAsync(student.Id, new(term.Id, 5000m, "Cash", "REMOVE-VOIDED", null));
+        var paymentRequest = new RecordFeePaymentRequest(term.Id, 5000m, "Cash", "REMOVE-VOIDED", null, Guid.NewGuid());
+        var first = await service.RecordPaymentAsync(student.Id, paymentRequest);
+        var replay = await service.RecordPaymentAsync(student.Id, paymentRequest);
+        Assert.Equal(first.Id, replay.Id);
+        Assert.Equal(first.ReceiptNumber, replay.ReceiptNumber);
+        Assert.Equal(5000m, Assert.Single(replay.Allocations!).AmountAllocated);
+        Assert.Equal(1, await database.FeePayments.CountAsync(x => x.StudentId == student.Id));
+        Assert.Equal(1, await database.AuditLogs.CountAsync(x => x.EntityId == first.Id && x.Action == "finance.payment.recorded"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordPaymentAsync(student.Id, paymentRequest with { Amount = 6000m }));
         var allocation = await database.FeePaymentAllocations.SingleAsync(x => x.FeePaymentId == first.Id && x.StudentFeeChargeId == charge.Id);
         await service.VoidPaymentAsync(student.Id, first.Id, new("Entered in error"));
         var afterVoid = await database.StudentFeeCharges.SingleAsync(x => x.Id == charge.Id);

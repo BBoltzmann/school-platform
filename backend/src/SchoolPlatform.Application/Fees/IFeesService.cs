@@ -87,7 +87,8 @@ public interface IFeesService
     Task<FeePaymentResult> RecordPaymentAsync(
         Guid studentId,
         RecordFeePaymentRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid? actorId = null);
 
     Task ReversePaymentAsync(
         Guid paymentId,
