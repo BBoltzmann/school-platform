@@ -577,6 +577,9 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   const bands = [{minimum:75,grade:"A",description:"Excellent"},{minimum:0,grade:"B",description:"Developing"}];
   expect((await page.request.put(scale,{data:bands})).status()).toBe(204);
   expect((await (await page.request.get(preview)).json()).gradeBands).toEqual(bands);
+  const revisedBands = [{minimum:70,grade:"A1",description:"Fictional test"},{minimum:0,grade:"F",description:"Fictional test"}];
+  expect((await page.request.put(scale,{data:revisedBands})).status()).toBe(204);
+  expect((await (await page.request.get(preview)).json()).gradeBands).toEqual(revisedBands);
   const other = await page.request.get(`/api/students/${fixture.students.ayo.id}/report-preview?academicTermId=${term}`);
   expect(other.ok()).toBeTruthy();
   expect((await other.json()).teacherComment).toBeNull();

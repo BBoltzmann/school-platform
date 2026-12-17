@@ -21,9 +21,22 @@ public static class StudentReportPreviewEndpoints
                 bands.Select(b => b.Minimum).Distinct().Count() != bands.Length || !bands.Any(b => b.Minimum == 0m) ||
                 bands.Select(b => b.Grade.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bands.Length)
                 return Results.BadRequest(new { error = "Provide unique grade labels and lower boundaries covering zero through 100." });
-            db.AuditLogs.Add(new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
-                newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray())));
+            // Preserve deterministic latest-key ordering across hosts with skewed clocks.
+            // This lock serializes writers but does not yet reject stale grade-key forms.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM academic_terms WHERE "TenantId" = {tenant.TenantId} AND "Id" = {termId} FOR UPDATE
+                    """, ct);
+            var previous = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenant.TenantId &&
+                x.Action == GradeScaleAction && x.EntityId == termId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => (DateTime?)x.CreatedAtUtc).FirstOrDefaultAsync(ct);
+            var entry = new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
+                newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray()));
+            entry.EnsureCreatedAfter(previous);
+            db.AuditLogs.Add(entry);
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization();
 

@@ -32,7 +32,7 @@ test("legacy score entry, empty-state explanation, reviewed choices and export",
   const assessment = await post('/api/assessments', { academicTermId: fixture.term, classGroupId: class2, subjectId: fixture.subject, type: 'Test', title: `Legacy entry ${suffix}`, maximumScore: 20, weightPercentage: 20 });
   const before = await get(`/api/assessments/${assessment.id}/scores`);
   const scoredPupil = before.students.find((s: { studentName: string }) => !s.studentName.includes('Unresolved'));
-  await put(`/api/assessments/${assessment.id}/scores`, { scores: [{ studentId: scoredPupil.studentId, rawScore: 12 }] });
+  await put(`/api/assessments/${assessment.id}/scores`, { expectedRevision: before.revision, scores: [{ studentId: scoredPupil.studentId, rawScore: 12 }] });
   const offered = await put(`/api/academics/classes/${class2}/subjects`, { subjectIds: [fixture.subject, alternative.id] });
   await put(`/api/timetable/classes/${class2}/requirements`, { requirements: [{ subjectId: fixture.subject, periodsPerWeek: 3 }, { subjectId: alternative.id, periodsPerWeek: 3 }] });
   const group = await post(`/api/academics/classes/${class2}/parallel-subject-groups`, { academicSessionId: setup.currentSession.id, displayName: `Review options ${suffix}`, classSubjectIds: offered.subjects.map((s: { id: string }) => s.id) });

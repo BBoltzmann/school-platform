@@ -69,7 +69,9 @@ test("signed-in teacher roster, gradebook persistence, picker, and timetable sco
   expect(exam.type).toBe("Exam");
   const sheet = `/api/assessments/${exam.assessmentId}/scores`;
   // Only the pupil with legitimate pre-existing scores remains eligible without choices.
-  expect((await page.request.put(sheet, { data: { scores: [{ studentId: ordinary.students[0].studentId, rawScore: 12 }] } })).ok()).toBeTruthy();
+  const initialSheet = await (await page.request.get(sheet)).json();
+  expect((await page.request.put(sheet, { data: { expectedRevision: initialSheet.revision, scores: [{ studentId: ordinary.students[0].studentId, rawScore: 12 }] } })).ok()).toBeTruthy();
+  expect((await page.request.put(sheet, { data: { expectedRevision: initialSheet.revision, scores: [{ studentId: ordinary.students[0].studentId, rawScore: 3 }] } })).status()).toBe(409);
   // Transition the very same ordinary offering to a legacy timetable group.
   const group = randomUUID();
   console.info("Exam trace", fixture.session, query.toString(), exam.assessmentId, group, ordinary.students.map((s: { studentId: string }) => s.studentId).join(","));

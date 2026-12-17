@@ -33,7 +33,7 @@ public sealed class AssessmentEligibilityTests
         await f.Db.SaveChangesAsync();
         Assert.Equal(f.Pupils.Length, (await f.Service.GetScoreSheetAsync(coreAssessment.Id)).Students.Count);
         Assert.Empty((await f.Service.GetScoreSheetAsync(extraAssessment.Id)).Students);
-        await f.Service.SaveScoresAsync(coreAssessment.Id, new([new(f.Pupils[0].Id, 12)]));
+        await f.Save(coreAssessment.Id, new(f.Pupils[0].Id, 12));
         var first = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[0].Id && x.IsCurrent);
         var second = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[1].Id && x.IsCurrent);
         f.Db.AddRange(
@@ -42,9 +42,9 @@ public sealed class AssessmentEligibilityTests
         await f.Db.SaveChangesAsync();
         Assert.DoesNotContain((await f.Service.GetScoreSheetAsync(coreAssessment.Id)).Students, x => x.StudentId == first.StudentId);
         Assert.Equal(second.StudentId, Assert.Single((await f.Service.GetScoreSheetAsync(extraAssessment.Id)).Students).StudentId);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.SaveScoresAsync(coreAssessment.Id, new([new(first.StudentId, 18)])));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.SaveScoresAsync(extraAssessment.Id, new([new(first.StudentId, 18)])));
-        await f.Service.SaveScoresAsync(extraAssessment.Id, new([new(second.StudentId, 14)]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Save(coreAssessment.Id, new(first.StudentId, 18)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Save(extraAssessment.Id, new(first.StudentId, 18)));
+        await f.Save(extraAssessment.Id, new(second.StudentId, 14));
         Assert.Equal(12, await f.Db.AcademicAssessmentScores.Where(x => x.AcademicAssessmentId == coreAssessment.Id && x.StudentId == first.StudentId).Select(x => x.RawScore).SingleAsync());
         Assert.Contains((await f.Service.GetGradebookAsync(f.Term.Id, f.Class.Id, core.Id)).Students, x => x.StudentId == first.StudentId);
         Assert.Equal(f.Pupils.Length, await AssessmentEligibility.Eligible(f.Db, f.TenantId, f.Session.Id, later.Id, f.Class.Id, core.Id).CountAsync());
@@ -93,7 +93,7 @@ public sealed class AssessmentEligibilityTests
         Assert.Single(selected.Students); Assert.Null(selected.Students.Single().RawScore);
         Assert.Empty((await f.Service.GetScoreSheetAsync(f.AssessmentB.Id)).Students);
         Assert.Single((await f.Service.GetGradebookAsync(f.Term.Id, f.Class.Id, f.B.Id)).Students); // historical evidence is preserved
-        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.SaveScoresAsync(f.AssessmentB.Id, new([new(f.Pupils[0].Id, 13)])));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Save(f.AssessmentB.Id, new(f.Pupils[0].Id, 13)));
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class AssessmentEligibilityTests
         var sheet = await f.Service.GetScoreSheetAsync(f.AssessmentA.Id);
         Assert.Equal(f.Pupils[0].Id, Assert.Single(sheet.Students).StudentId);
         Assert.Contains("missing_parallel_choices", sheet.Readiness!.Reasons);
-        var saved = await f.Service.SaveScoresAsync(f.AssessmentA.Id, new([new(f.Pupils[0].Id, 15)]));
+        var saved = await f.Save(f.AssessmentA.Id, new(f.Pupils[0].Id, 15));
         Assert.Equal(15, saved.Students.Single().RawScore);
         Assert.Empty(await f.Db.StudentParallelSubjectChoices.ToListAsync());
         Assert.Single(await f.Db.AcademicAssessmentScores.ToListAsync());
@@ -210,6 +210,22 @@ public sealed class AssessmentEligibilityTests
     }
 
     [Fact]
+    public async Task ReadinessFlagsMissingExamAcrossSubjectsIncludingAssessmentOnlyDefinitions()
+    {
+        await using var f = await Fixture.Create();
+        var assessmentOnly = new Subject(f.TenantId, "Fictional assessment only", "REVIEW", "Elective");
+        f.Db.Add(assessmentOnly);
+        f.Db.Add(new AcademicAssessment(f.TenantId, f.Session.Id, f.Term.Id, f.Class.Id, assessmentOnly.Id, "Test", "CA only", 100, 100, 1));
+        f.AssessmentB.Update("Exam", "Exam control", 100, 100, 1);
+        await f.Db.SaveChangesAsync();
+
+        var report = await f.Readiness.ReportAsync(f.Term.Id, default);
+        Assert.Contains("missing_exam_component", report.Assignments.Single(x => x.SubjectId == f.A.Id && x.ClassGroupId == f.Class.Id).Readiness.Reasons);
+        Assert.Contains("missing_exam_component", report.Assignments.Single(x => x.SubjectId == assessmentOnly.Id && x.ClassGroupId == f.Class.Id).Readiness.Reasons);
+        Assert.DoesNotContain("missing_exam_component", report.Assignments.Single(x => x.SubjectId == f.B.Id && x.ClassGroupId == f.Class.Id).Readiness.Reasons);
+    }
+
+    [Fact]
     public async Task NewGroupsAreDraftUntilEveryPupilHasAReviewedChoice()
     {
         await using var f = await Fixture.Create();
@@ -255,6 +271,12 @@ public sealed class AssessmentEligibilityTests
         public Subject A = null!, B = null!; public ParallelSubjectGroup Group = null!;
         public AcademicAssessment AssessmentA = null!, AssessmentB = null!; public Student[] Pupils = [];
         public AssessmentService Service => new(Db, this, new Context(TenantId, UserId, false));
+        public async Task<AssessmentScoreSheetResult> Save(Guid assessmentId, params SaveAssessmentScoreItemRequest[] scores)
+        {
+            var service = Service;
+            var sheet = await service.GetScoreSheetAsync(assessmentId);
+            return await service.SaveScoresAsync(assessmentId, new(scores, sheet.Revision));
+        }
         public AssessmentReadinessService Readiness => new(Db, this, this);
         public ApplyReviewedChoicesRequest Review(int pupil, Guid subject, bool conflict = false, bool confirmed = true) =>
             new([new(Group.Id, Class.Id, Session.Id, Term.Id, [new(Pupils[pupil].Id, subject, confirmed, conflict)])]);

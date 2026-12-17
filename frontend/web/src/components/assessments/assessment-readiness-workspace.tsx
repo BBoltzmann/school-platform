@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 const reasonLabels: Record<string, string> = {
   missing_parallel_choices: "Missing parallel choices", missing_components: "Missing assessment components",
+  missing_exam_component: "No active Exam component — verify the assessment type and configuration",
   incomplete_weight: "Weights do not total 100%", no_active_students: "No active enrolled students",
   missing_teaching_assignment: "Missing teaching assignment", conflicting_choices: "Conflicting choices or score evidence",
   parallel_group_draft: "Draft group — choices require confirmation", no_students_for_alternative: "No pupils chose this alternative",
@@ -89,7 +90,7 @@ export function AssessmentReadinessWorkspace({ setup, tenantSlug }: { setup: Ass
           <ul className="ml-5 list-disc text-sm">{row.readiness.reasons.map(reason => <li key={reason}>{reasonLabels[reason] ?? "Administrator review required"}</li>)}</ul>
           <div className="mt-2 flex flex-wrap gap-4 text-sm underline">
             {row.readiness.reasons.some(r => ["missing_parallel_choices", "conflicting_choices", "parallel_group_draft"].includes(r)) && <a href="#parallel-choices">Resolve student choices</a>}
-            {row.readiness.reasons.some(r => ["missing_components", "incomplete_weight"].includes(r)) && <Link href={`/app/${tenantSlug}/assessments?classGroupId=${row.classGroupId}&subjectId=${row.subjectId}&academicTermId=${termId}`}>Configure assessment components</Link>}
+            {row.readiness.reasons.some(r => ["missing_components", "incomplete_weight", "missing_exam_component"].includes(r)) && <Link href={`/app/${tenantSlug}/assessments?classGroupId=${row.classGroupId}&subjectId=${row.subjectId}&academicTermId=${termId}`}>Configure assessment components</Link>}
             {row.readiness.reasons.includes("missing_teaching_assignment") && <Link href={`/app/${tenantSlug}/academics`}>Review teaching assignments</Link>}
           </div>
         </div>)}

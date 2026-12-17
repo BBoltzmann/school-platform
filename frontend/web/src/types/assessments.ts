@@ -57,6 +57,7 @@ export type AssessmentStudentScore = {
 export type AssessmentScoreSheet = {
   assessment: Assessment;
   configuredWeightTotal: number;
+  revision: string;
   students: AssessmentStudentScore[];
   readiness?: AssessmentReadiness;
 };

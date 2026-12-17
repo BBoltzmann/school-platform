@@ -19,7 +19,8 @@ public sealed record AssessmentResult(
 public sealed record AssessmentScoreSheetResult(
     AssessmentResult Assessment,
     decimal ConfiguredWeightTotal,
-    IReadOnlyCollection<AssessmentStudentScoreResult> Students, AssessmentReadiness? Readiness = null);
+    IReadOnlyCollection<AssessmentStudentScoreResult> Students, AssessmentReadiness? Readiness = null,
+    string Revision = "");
 
 public sealed record AssessmentStudentScoreResult(
     Guid StudentId,

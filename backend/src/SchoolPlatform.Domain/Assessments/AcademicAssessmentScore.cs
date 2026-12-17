@@ -43,7 +43,7 @@ public sealed class AcademicAssessmentScore : TenantEntity
         VoidedByUserId = userId;
         VoidedAtUtc = DateTime.UtcNow;
         VoidReason = reason.Trim();
-        UpdatedAtUtc = DateTime.UtcNow;
+        AdvanceUpdatedAt();
     }
 
     public void Restore()
@@ -52,7 +52,16 @@ public sealed class AcademicAssessmentScore : TenantEntity
         VoidedAtUtc = null;
         VoidedByUserId = null;
         VoidReason = null;
-        UpdatedAtUtc = DateTime.UtcNow;
+        AdvanceUpdatedAt();
+    }
+
+    private void AdvanceUpdatedAt()
+    {
+        // PostgreSQL stores microseconds; retain a strictly increasing token even
+        // when another host's clock is behind or two writes happen very quickly.
+        var next = UpdatedAtUtc.AddTicks(10);
+        var now = DateTime.UtcNow;
+        UpdatedAtUtc = now > next ? now : next;
     }
 
     public AcademicAssessment AcademicAssessment { get; private set; } = null!;

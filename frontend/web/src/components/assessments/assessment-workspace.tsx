@@ -491,6 +491,7 @@ export function AssessmentWorkspace({
                 "application/json",
             },
             body: JSON.stringify({
+              expectedRevision: scoreSheet.revision,
               scores:
                 scoreSheet.students.map(
                   (student) => {
@@ -530,6 +531,8 @@ export function AssessmentWorkspace({
       setScoreSheet(
         result
       );
+      setScores(Object.fromEntries((result as AssessmentScoreSheet).students.map(student =>
+        [student.studentId, student.rawScore === null ? "" : String(student.rawScore)])));
 
       setNotice(
         "Scores saved."

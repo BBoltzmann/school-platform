@@ -31,7 +31,7 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
             .Select(x => x.StudentId).Distinct().CountAsync(ct);
         var weights = await db.AcademicAssessments.AsNoTracking().Where(x => x.TenantId == tid &&
             x.AcademicSessionId == term.AcademicSessionId && x.AcademicTermId == termId &&
-            x.ClassGroupId == classId && x.SubjectId == subjectId && x.IsActive).Select(x => x.WeightPercentage).ToListAsync(ct);
+            x.ClassGroupId == classId && x.SubjectId == subjectId && x.IsActive).Select(x => new { x.WeightPercentage, x.Type }).ToListAsync(ct);
         var groups = (await GroupsAsync(termId, classId, ct)).Where(g => g.Alternatives.Any(a => a.SubjectId == subjectId)).ToArray();
         var unresolved = groups.SelectMany(g => g.Students.Where(s => s.CurrentSubjectId == null || s.State == "conflicting_choice"))
             .Select(s => s.StudentId).Distinct().Count();
@@ -41,12 +41,16 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
         if (groups.Any(g => g.Students.Any(s => s.State.StartsWith("conflicting", StringComparison.Ordinal)))) reasons.Add("conflicting_choices");
         if (groups.Any(g => g.IsDraft)) reasons.Add("parallel_group_draft");
         if (weights.Count == 0) reasons.Add("missing_components");
-        else if (weights.Sum() != 100m) reasons.Add("incomplete_weight");
+        else
+        {
+            if (weights.Sum(x => x.WeightPercentage) != 100m) reasons.Add("incomplete_weight");
+            if (!weights.Any(x => string.Equals(x.Type.Trim(), "Exam", StringComparison.OrdinalIgnoreCase))) reasons.Add("missing_exam_component");
+        }
         if (!await db.TeachingAssignments.AnyAsync(x => x.TenantId == tid && x.AcademicSessionId == term.AcademicSessionId &&
             x.ClassGroupId == classId && x.SubjectId == subjectId && x.IsActive && x.StaffMember.IsActive &&
             x.StaffMember.IsTeachingStaff, ct)) reasons.Add("missing_teaching_assignment");
         if (active > 0 && eligible == 0 && unresolved == 0) reasons.Add("no_students_for_alternative");
-        return new(reasons, active, eligible, unresolved, weights.Count, weights.Sum());
+        return new(reasons, active, eligible, unresolved, weights.Count, weights.Sum(x => x.WeightPercentage));
     }
 
     public async Task<AssessmentReadinessReport> ReportAsync(Guid termId, CancellationToken ct)
@@ -60,6 +64,10 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
             .Select(x => new { ClassId = x.ClassGroupId, ClassName = x.ClassGroup.Name, x.SubjectId, SubjectName = x.Subject.Name }).ToListAsync(ct);
         var offered = await db.ClassSubjects.AsNoTracking().Where(x => x.TenantId == tid && x.IsActive &&
             x.ClassGroup.IsActive && x.Subject.IsActive)
+            .Select(x => new { ClassId = x.ClassGroupId, ClassName = x.ClassGroup.Name, x.SubjectId, SubjectName = x.Subject.Name }).ToListAsync(ct);
+        // Assessment-only subjects need review too; this does not change any data.
+        var assessed = await db.AcademicAssessments.AsNoTracking().Where(x => x.TenantId == tid && x.IsActive &&
+            x.AcademicSessionId == term.AcademicSessionId && x.AcademicTermId == termId && x.ClassGroup.IsActive && x.Subject.IsActive)
             .Select(x => new { ClassId = x.ClassGroupId, ClassName = x.ClassGroup.Name, x.SubjectId, SubjectName = x.Subject.Name }).ToListAsync(ct);
         var groups = await GroupsAsync(termId, null, ct);
         var complexClasses = groups.Select(x=>x.ClassGroupId).ToHashSet();
@@ -76,13 +84,13 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
             .ToDictionaryAsync(x=>x.ClassId,x=>x.Count,ct);
         var weights = await db.AcademicAssessments.AsNoTracking().Where(x=>x.TenantId==tid && x.AcademicSessionId==term.AcademicSessionId &&
             x.AcademicTermId==termId && x.IsActive).GroupBy(x=>new {x.ClassGroupId,x.SubjectId})
-            .Select(g=>new {g.Key.ClassGroupId,g.Key.SubjectId,Count=g.Count(),Weight=g.Sum(x=>x.WeightPercentage)}).ToListAsync(ct);
+            .Select(g=>new {g.Key.ClassGroupId,g.Key.SubjectId,Count=g.Count(),Weight=g.Sum(x=>x.WeightPercentage), ExamCount=g.Count(x=>x.Type.Trim().ToLower()=="exam")}).ToListAsync(ct);
         var componentLookup = weights.ToDictionary(x=>(x.ClassGroupId,x.SubjectId));
         var staffing = (await db.TeachingAssignments.AsNoTracking().Where(x=>x.TenantId==tid && x.AcademicSessionId==term.AcademicSessionId &&
             x.IsActive && x.StaffMember.IsActive && x.StaffMember.IsTeachingStaff)
             .Select(x=>new {x.ClassGroupId,x.SubjectId}).Distinct().ToListAsync(ct)).Select(x=>(x.ClassGroupId,x.SubjectId)).ToHashSet();
         var rows = new List<ReadinessAssignment>();
-        foreach (var pair in assigned.Concat(offered).DistinctBy(x => (x.ClassId, x.SubjectId)).OrderBy(x => x.ClassName).ThenBy(x => x.SubjectName))
+        foreach (var pair in assigned.Concat(offered).Concat(assessed).DistinctBy(x => (x.ClassId, x.SubjectId)).OrderBy(x => x.ClassName).ThenBy(x => x.SubjectName))
         {
             AssessmentReadiness readiness;
             if (complexClasses.Contains(pair.ClassId))
@@ -94,7 +102,11 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
                 var reasons = new List<string>();
                 if (active == 0) reasons.Add("no_active_students");
                 if (components is null) reasons.Add("missing_components");
-                else if (components.Weight != 100m) reasons.Add("incomplete_weight");
+                else
+                {
+                    if (components.Weight != 100m) reasons.Add("incomplete_weight");
+                    if (components.ExamCount == 0) reasons.Add("missing_exam_component");
+                }
                 if (!staffing.Contains((pair.ClassId,pair.SubjectId))) reasons.Add("missing_teaching_assignment");
                 readiness = new(reasons,active,active,0,components?.Count ?? 0,components?.Weight ?? 0m);
             }

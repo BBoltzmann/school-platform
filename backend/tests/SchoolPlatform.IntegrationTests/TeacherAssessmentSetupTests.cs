@@ -58,14 +58,28 @@ public sealed class TeacherAssessmentSetupTests
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         using var createdJson = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
         var assessmentId = createdJson.RootElement.GetProperty("id").GetGuid();
-        var saved = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { scores = new[] { new { studentId, rawScore = 17m } } });
+        using var initialSheet = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
+        var revision = initialSheet.RootElement.GetProperty("revision").GetString();
+        var saved = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { expectedRevision = revision, scores = new[] { new { studentId, rawScore = 17m } } });
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         using var savedJson = JsonDocument.Parse(await saved.Content.ReadAsStringAsync());
         Assert.Equal(17m, savedJson.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal());
+        var stale = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { expectedRevision = revision, scores = new[] { new { studentId, rawScore = 5m } } });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var legacy = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { scores = new[] { new { studentId, rawScore = 5m } } });
+        Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
         using var reopenedAssessments = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments?academicTermId={termId}&classGroupId={classId}&subjectId={mathId}"));
         Assert.Contains(reopenedAssessments.RootElement.EnumerateArray(), item => item.GetProperty("id").GetGuid() == assessmentId && item.GetProperty("title").GetString() == "Fictional persistence check");
         using var reopenedScores = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
         Assert.Equal(17m, reopenedScores.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal());
+        var concurrentRevision = reopenedScores.RootElement.GetProperty("revision").GetString();
+        var concurrent = await Task.WhenAll(
+            client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { expectedRevision = concurrentRevision, scores = new[] { new { studentId, rawScore = 13m } } }),
+            client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { expectedRevision = concurrentRevision, scores = new[] { new { studentId, rawScore = 14m } } }));
+        Assert.Equal(1, concurrent.Count(x => x.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(1, concurrent.Count(x => x.StatusCode == HttpStatusCode.Conflict));
+        using var concurrentResult = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
+        Assert.Contains(concurrentResult.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal(), new[] { 13m, 14m });
 
         var otherTeacher = await LoginAsync(client, "other@example.test", "Local-teacher-password-123");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", otherTeacher);
@@ -153,7 +167,9 @@ public sealed class TeacherAssessmentSetupTests
         Assert.Equal(HttpStatusCode.OK, teacherAssessment.StatusCode);
         using var assessmentJson = JsonDocument.Parse(await teacherAssessment.Content.ReadAsStringAsync());
         var assessmentId = assessmentJson.RootElement.GetProperty("id").GetGuid();
-        var scoreSave = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { scores = new[] { new { studentId, rawScore = 18m } } });
+        using var initialSheet = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
+        var sheetRevision = initialSheet.RootElement.TryGetProperty("revision", out var revisionProperty) ? revisionProperty.GetString() : null;
+        var scoreSave = await client.PutAsJsonAsync($"/api/assessments/{assessmentId}/scores", new { expectedRevision = sheetRevision, scores = new[] { new { studentId, rawScore = 18m } } });
         Assert.Equal(HttpStatusCode.OK, scoreSave.StatusCode);
         using var reopenedScores = JsonDocument.Parse(await client.GetStringAsync($"/api/assessments/{assessmentId}/scores"));
         Assert.Equal(18m, reopenedScores.RootElement.GetProperty("students")[0].GetProperty("rawScore").GetDecimal());
