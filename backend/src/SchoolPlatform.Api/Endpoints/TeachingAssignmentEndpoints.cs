@@ -17,7 +17,7 @@ public static class TeachingAssignmentEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.read"))
+                        "staff.read"))
                 {
                     return Results.Forbid();
                 }
@@ -39,7 +39,7 @@ public static class TeachingAssignmentEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.read"))
+                        "staff.read"))
                 {
                     return Results.Forbid();
                 }
@@ -74,7 +74,7 @@ public static class TeachingAssignmentEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.update"))
+                        "academics.configure"))
                 {
                     return Results.Forbid();
                 }
@@ -120,7 +120,7 @@ public static class TeachingAssignmentEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.update"))
+                        "academics.configure"))
                 {
                     return Results.Forbid();
                 }

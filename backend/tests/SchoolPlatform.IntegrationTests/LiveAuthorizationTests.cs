@@ -12,6 +12,37 @@ namespace SchoolPlatform.IntegrationTests;
 public sealed class LiveAuthorizationTests
 {
     [PostgresTimetableFact]
+    public async Task StudentPermissionsCannotReadOrChangePersonnelOrTeachingAssignments()
+    {
+        using var factory = new AuthenticationFactory();
+        using var client = await factory.InitializeAsync();
+        using var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(AuthenticationFactory.AdminEmail,
+            AuthenticationFactory.OldPassword,"antioch-college"));
+        login.EnsureSuccessStatusCode();
+        var token = await login.Content.ReadFromJsonAsync<LoginResult>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",token!.AccessToken);
+        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/staff")).StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var role = await db.Roles.SingleAsync(x=>x.Name=="Administrator");
+        var revoked = await (from grant in db.RolePermissions join p in db.Permissions on grant.PermissionId equals p.Id
+            where grant.RoleId==role.Id && (p.Code=="staff.read" || p.Code=="staff.create" || p.Code=="staff.update" || p.Code=="academics.configure")
+            select grant).ToListAsync();
+        Assert.Equal(4,revoked.Count);
+        db.RolePermissions.RemoveRange(revoked);
+        await db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.OK,(await client.GetAsync("/api/students")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/staff")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync("/api/teaching-assignments/setup")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.DeleteAsync($"/api/teaching-assignments/{Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.PostAsJsonAsync("/api/staff",new {
+            staffNumber="DENIED",firstName="Synthetic",lastName="Denied",gender="Female",phone="08000000077",
+            employmentDate="2026-01-01",jobTitle="Teacher",employmentType="Full-Time",isTeachingStaff=true
+        })).StatusCode);
+        Assert.False(await db.StaffMembers.AnyAsync(x=>x.StaffNumber=="DENIED"));
+    }
+
+    [PostgresTimetableFact]
     public async Task ProtectedModuleRoutesDenyAnonymousRevokedAndDisabledAccounts()
     {
         using var factory = new AuthenticationFactory();

@@ -477,12 +477,12 @@ public sealed class StudentService : IStudentService
                 "The student does not have an enrolment for the current academic session.");
         }
 
-        if (request.EnrollmentDate < currentSession.StartDate || request.EnrollmentDate > currentSession.EndDate)
+        if (enrollment.ClassGroupId != classGroup.Id &&
+            (request.EnrollmentDate < currentSession.StartDate || request.EnrollmentDate > currentSession.EndDate))
             throw new InvalidOperationException("Placement date must be within the current session.");
         if (enrollment.ClassGroupId != classGroup.Id && request.EnrollmentDate <= enrollment.EnrollmentDate)
             throw new InvalidOperationException("Transfer date must follow the existing placement date to preserve placement history.");
-        if (enrollment.ClassGroupId == classGroup.Id && request.EnrollmentDate != enrollment.EnrollmentDate)
-            throw new InvalidOperationException("Changing an existing placement date requires an audited correction.");
+
 
         if (enrollment.ClassGroupId != classGroup.Id)
         {
