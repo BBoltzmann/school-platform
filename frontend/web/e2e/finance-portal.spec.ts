@@ -765,7 +765,7 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     await movement.getByLabel("Quantity").fill("10");
     const stockReload=page.waitForEvent("load");
     const received=await submit();
-    expect(received.ok(),await received.text()).toBeTruthy();
+    expect(received.ok(), `Stock receipt returned ${received.status()}`).toBeTruthy();
     await stockReload;
     await page.getByRole("button",{name:"Stock Movement",exact:true}).click();
     await movement.getByLabel("Movement Type").selectOption("Issue");
@@ -774,7 +774,7 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     await movement.getByLabel("Quantity").fill("7");
     const issueReload=page.waitForEvent("load");
     const issued=await submit();
-    expect(issued.ok(),await issued.text()).toBeTruthy();
+    expect(issued.ok(), `Stock issue returned ${issued.status()}`).toBeTruthy();
     await issueReload;
     await page.getByRole("button",{name:"Stock Movement",exact:true}).click();
     await movement.getByLabel("Movement Type").selectOption("Issue");
