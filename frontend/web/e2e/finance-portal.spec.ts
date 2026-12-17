@@ -883,3 +883,82 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     await expect(assignment.getByRole("cell", { name: "Finance JSS 1", exact: true })).toBeVisible();
   });
 });
+
+test("full fictional report is produced through the authenticated A4 export", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const { PDFDocument, PageSizes } = await import("pdf-lib");
+  const { inflateSync } = await import("node:zlib");
+  await signIn(page, fixture.adminEmail, fixture.password, "admin");
+  async function post(path: string, data: unknown) {
+    const response = await page.request.post(path, { data });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBeTruthy();
+    return response.json();
+  }
+  async function put(path: string, data: unknown) {
+    const response = await page.request.put(path, { data });
+    expect(response.ok(), `${path}: ${await response.text()}`).toBeTruthy();
+    return response;
+  }
+  const academic = await (await page.request.get("/api/academics/setup")).json();
+  const suffix = Date.now().toString();
+  const classroom = await post("/api/academics/classes", {
+    campusId: academic.campuses[0].id, academicLevelId: academic.levels[0].id, name: `Fictional report ${suffix}`,
+  });
+  const subjects: { id: string; name: string }[] = [];
+  for (let n = 1; n <= 11; n++) {
+    const name = `Fictional Subject ${String(n).padStart(2, "0")}`;
+    subjects.push(await post("/api/academics/subjects", { name, code: `R${suffix}-${n}`, category: "Core" }));
+  }
+  await put(`/api/academics/classes/${classroom.id}/subjects`, { subjectIds: subjects.map(s => s.id) });
+  const pupil = await post("/api/students", {
+    admissionNumber: `REPORT-${suffix}`, firstName: "Fictional", lastName: "Report Pupil",
+    dateOfBirth: "2010-01-01", gender: "Female", admissionDate: "2025-01-01", academicSessionId: fixture.sessionId,
+    academicLevelId: academic.levels[0].id, classGroupId: classroom.id,
+  });
+  for (const subject of subjects) {
+    for (const component of [
+      { type: "Test", title: "Fictional CA", maximumScore: 40, weightPercentage: 40, rawScore: 34 },
+      { type: "Exam", title: "Fictional exam", maximumScore: 60, weightPercentage: 60, rawScore: 45 },
+    ]) {
+      const assessment = await post("/api/assessments", { academicTermId: fixture.termId, classGroupId: classroom.id, subjectId: subject.id,
+        type: component.type, title: component.title, maximumScore: component.maximumScore, weightPercentage: component.weightPercentage });
+      const sheetResponse = await page.request.get(`/api/assessments/${assessment.id}/scores`);
+      expect(sheetResponse.ok(), await sheetResponse.text()).toBeTruthy();
+      const sheet = await sheetResponse.json();
+      expect(sheet.students.some((s: { studentId: string }) => s.studentId === pupil.id)).toBeTruthy();
+      await put(`/api/assessments/${assessment.id}/scores`, { expectedRevision: sheet.revision,
+        scores: [{ studentId: pupil.id, rawScore: component.rawScore }] });
+    }
+  }
+  const preview = `/api/students/${pupil.id}/report-preview?academicTermId=${fixture.termId}`;
+  const initial = await (await page.request.get(preview)).json();
+  const ratings = Object.fromEntries(["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others", "Leadership", "Helping others",
+    "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance", "Speaking/writing", "Relationship with teachers",
+    "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"].map((key, i) => [key, i % 3 + 1]));
+  await put(preview, { checkRevision:true, expectedTeacherRevision:initial.teacherRevision, expectedDetailsRevision:initial.detailsRevision,
+    comment:"Fictional teacher observation: steady progress and thoughtful participation.", details:{schoolOpened:100,present:98,absent:2,ratings} });
+  await put(preview, { checkRevision:true, expectedPrincipalRevision:initial.principalRevision,
+    principalComment:"Fictional principal observation: keep practising and remain curious." });
+  const complete = await (await page.request.get(preview)).json();
+  for (const subject of subjects) {
+    const found = complete.subjects.find((s: { subjectId:string }) => s.subjectId === subject.id);
+    expect(found?.assessments).toHaveLength(2);
+    expect(found.assessments.every((a: { rawScore: number | null }) => a.rawScore !== null)).toBeTruthy();
+  }
+  const reply = await page.request.get(`/api/reports/report-card?studentId=${pupil.id}&academicTermId=${fixture.termId}`);
+  expect(reply.ok(), await reply.text()).toBeTruthy();
+  const bytes = await reply.body();
+  const pdf = await PDFDocument.load(bytes);
+  expect(pdf.getPageCount()).toBe(1);
+  expect([pdf.getPages()[0].getWidth(), pdf.getPages()[0].getHeight()]).toEqual(PageSizes.A4);
+  const streams = [...bytes.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m => {
+    try { return [inflateSync(Buffer.from(m[1], "latin1")).toString("latin1")]; } catch { return []; }
+  }).join("\n");
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m => Buffer.from(m[1], "hex").toString("latin1")).join("\n");
+  for (const subject of subjects) expect(text).toContain(subject.name);
+  for (const rating of Object.keys(ratings)) expect(text).toContain(rating);
+  expect(text).toContain("Fictional teacher observation");
+  expect(text).toContain("Fictional principal observation");
+  expect(text).not.toContain("NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT");
+  await testInfo.attach("fictional-full-report.pdf", { body: bytes, contentType: "application/pdf" });
+});
