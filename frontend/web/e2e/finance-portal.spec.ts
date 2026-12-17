@@ -930,6 +930,24 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
     dateOfBirth: "2010-01-01", gender: "Female", admissionDate: "2025-01-01", academicSessionId: fixture.sessionId,
     academicLevelId: academic.levels[0].id, classGroupId: classroom.id,
   });
+  // Distinct fictional classmates: current count/rank must exclude every
+  // non-active status without deleting their historical export records.
+  const inactivePupils: string[] = [];
+  for (const [i, status] of ["Active", "Inactive", "Graduated", "Withdrawn", "Suspended"].entries()) {
+    const peer = await post("/api/students", {
+      admissionNumber:`PEER-${suffix}-${i}`, firstName:"Fictional", lastName:`Peer${i}`,
+      dateOfBirth:"2010-01-01", gender:"Female", admissionDate:"2025-01-01", academicSessionId:fixture.sessionId,
+      academicLevelId:academic.levels[0].id, classGroupId:classroom.id,
+    });
+    if (status !== "Active") {
+      const response = await page.request.patch(`/api/students/${peer.id}`, {data:{
+        firstName:"Fictional", middleName:null, lastName:`Peer${i}`, dateOfBirth:"2010-01-01",
+        gender:"Female", email:null, phone:null, status,
+      }});
+      expect(response.ok(),await response.text()).toBeTruthy();
+      inactivePupils.push(peer.id);
+    }
+  }
   for (const subject of subjects) {
     for (const component of [
       { type: "Test", title: "Fictional CA", maximumScore: 40, weightPercentage: 40, rawScore: 34 },
@@ -987,8 +1005,15 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   const printedValues = text.split("\n");
   // 10 complete subjects at 79, and 34 from a subject whose exam is missing:
   // 824 / 1100 = 74.91%, provisional B2. No scores are fabricated.
-  for (const value of ["824", "1,100", "74.91%", "B2*", "34", "F9*"])
+  for (const value of ["824", "1,100", "74.91%", "B2*", "34", "F9*", "1 out of 2*"])
     expect(printedValues).toContain(value);
+  const countIndex = printedValues.indexOf("No. in class");
+  expect(printedValues[countIndex + 1]).toBe("2");
+  const classReply = await page.request.get(`/api/reports/report-card?classId=${classroom.id}&academicTermId=${fixture.termId}`);
+  expect(classReply.ok(), await classReply.text()).toBeTruthy();
+  expect((await PDFDocument.load(await classReply.body())).getPageCount()).toBe(6);
+  // The non-active student's individual historical report remains accessible.
+  expect((await page.request.get(`/api/students/${inactivePupils[0]}/report-preview?academicTermId=${fixture.termId}`)).ok()).toBeTruthy();
   expect(text).toContain("Provisional: based on recorded marks only");
   expect(text).not.toContain("Verbal fluency");
   expect(text).toContain("THIS TERM ENDS");

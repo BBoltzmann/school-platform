@@ -35,20 +35,25 @@ export async function GET(request: Request) {
     previews.push(report);
   }
   const targetClass = previews[0].classGroupId;
-  let cohortIds = classId ? ids : [];
-  if (!classId && session.permissions.includes("students.read")) {
-    const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/roster?academicTermId=${term}`);
+  // The regular export roster deliberately preserves historical records.  A
+  // separate endpoint supplies current active status for count and ranking.
+  let cohortIds: string[] | null = null;
+  if (session.permissions.includes("students.read")) {
+    const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/active-roster?academicTermId=${term}`);
     if (roster?.ok) cohortIds = await roster.json();
   }
-  const cohort = [...previews];
-  let cohortComplete = cohortIds.length > 0 && cohortIds.includes(previews[0].studentId);
-  if (cohortComplete && !classId) {
-    for (const id of cohortIds.filter(id=>id !== previews[0].studentId)) {
+  const activeIds = new Set(cohortIds ?? []);
+  const cohort = previews.filter(p => activeIds.has(p.studentId));
+  let cohortComplete = cohortIds !== null && activeIds.size === cohortIds.length;
+  if (cohortComplete && cohort.some(p => typeof p.status !== "string" || p.status.trim().toLowerCase() !== "active")) cohortComplete = false;
+  if (cohortComplete && cohortIds) {
+    const loaded = new Set(cohort.map(p=>p.studentId));
+    for (const id of cohortIds.filter(id=>!loaded.has(id))) {
       const response = await fetchReport(id,term);
       if (!response?.ok) { cohortComplete = false; break; }
       const peer: Preview = await response.json();
-      if (!isCompatibleReportPreview(peer)) { cohortComplete = false; break; }
-      if (peer.studentId !== id || peer.academicTermId !== term || peer.classGroupId !== targetClass) { cohortComplete = false; break; }
+      if (!isCompatibleReportPreview(peer) || peer.studentId !== id || peer.academicTermId !== term ||
+          peer.classGroupId !== targetClass || typeof peer.status !== "string" || peer.status.trim().toLowerCase() !== "active") { cohortComplete = false; break; }
       cohort.push(peer);
     }
   }
@@ -65,8 +70,8 @@ export async function GET(request: Request) {
     const previousReport = previous?.ok ? await previous.json() : undefined;
     if (previousReport && !isCompatibleReportPreview(previousReport)) return error(REPORT_API_MISMATCH,503);
     cards.push({...toReportCard(report, previousReport),
-      classCount:cohortIds.length || undefined, positionInClass:positions.get(report.studentId) ?? null,
-      positionProvisional: cohortComplete && positionProvisional});
+      classCount:cohortIds?.length, positionInClass:positions.get(report.studentId) ?? null,
+      positionProvisional: positionProvisional && positions.get(report.studentId) != null});
   }
   const pdf = await renderReportCards(cards, { logoDataUrl:session.tenantBranding.logoDataUrl,
     schoolName:session.tenantName, address:session.tenantBranding.address,

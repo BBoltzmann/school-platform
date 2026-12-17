@@ -8,7 +8,7 @@ const rounded = (value: Decimal) => value.toDecimalPlaces(2, Decimal.ROUND_HALF_
 
 type Assessment = { type: string; rawScore: number | null; maximumScore: number; weightPercentage: number };
 export type Preview = Omit<Card, "subjects"> & {
-  studentId: string; classGroupId: string; academicTermId: string; previousTermId?: string; academicTermSortOrder?: number;
+  studentId: string; classGroupId: string; academicTermId: string; status: string; previousTermId?: string; academicTermSortOrder?: number;
   historyUnconfirmed: boolean; hasUnresolvedElectives?: boolean;
   unmatchedRecordedSubjects?: unknown[];
   gradeBands?: { minimum: number; grade: string; description: string }[];
