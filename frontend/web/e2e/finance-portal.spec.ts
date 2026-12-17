@@ -967,4 +967,6 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   expect(text).toContain("Fictional principal observation");
   expect(text).not.toContain("NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT");
   await testInfo.attach("fictional-full-report.pdf", { body: bytes, contentType: "application/pdf" });
+  // Fictional fixture only: temporary CI transport for visual inspection where artifact downloads are blocked.
+  for (const chunk of bytes.toString("base64").match(/.{1,1000}/g) ?? []) console.log(`FICTIONAL_PDF_CHUNK:${chunk}`);
 }
