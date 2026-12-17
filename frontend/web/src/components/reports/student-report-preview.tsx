@@ -92,7 +92,7 @@ type Report = {
 
 const ratingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others", "Leadership", "Helping others",
   "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance", "Speaking/writing", "Relationship with teachers",
-  "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"];
+  "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills"];
 const attendanceKeys = { schoolOpened:"Times school opened", present:"Times present", absent:"Times absent" } as const;
 
 function scoreText(value: number | null, maximum: number) {
@@ -298,7 +298,7 @@ export function StudentReportPreview({
                 {ratingKeys.map(key=><label key={key} className="text-sm">{key}
                   <select className="block w-full rounded border p-1" value={ratings[key] ?? 0}
                     onChange={event=>setRatings(previous=>({...previous,[key]:Number(event.target.value)}))}>
-                    <option value={0}>Not recorded</option><option>1</option><option>2</option><option>3</option>
+                    <option value={0}>Not recorded</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
                   </select></label>)}
               </div>
             </details>

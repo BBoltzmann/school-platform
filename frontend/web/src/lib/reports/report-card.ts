@@ -48,7 +48,7 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     rule(96,89,W-96);
     const labels = [["NAME OF STUDENT",card.studentName,"TIMES PRESENT",card.present], ["ADMISSION NO.",card.admissionNumber,"TIMES ABSENT",card.absent],
       ["CLASS",card.className,"NEXT TERM BEGINS",card.nextTermBegins], ["TERM",card.academicTermName,"TIMES SCHOOL OPENED",card.schoolOpened],
-      ["SESSION",card.sessionName,"TERM ENDS",card.termEnds]];
+      ["SESSION",card.sessionName,"THIS TERM ENDS",card.termEnds]];
     labels.forEach(([a,b,c,d], i) => {
       const y = 105+i*14, split = 337;
       box(left,y,split-left,14); box(split,y,right-split,14);
@@ -99,18 +99,18 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     const domain = (title:string, keys:string[], x:number, y:number, w:number) => {
       const rowHeight = Math.min(15, (657-y)/(keys.length+1));
       [title,...keys].forEach((key,i)=> {
-        const dy=y+i*rowHeight, label=w-72;
+        const dy=y+i*rowHeight, cell=18, label=w-5*cell;
         box(x,dy,label,rowHeight,i%2 ? stripe : blue); text(key,x+4,dy+1,label-8,Math.min(10,rowHeight-2),i?normal:bold);
-        for(let n=1;n<=3;n++) {
-          box(x+label+(n-1)*24,dy,24,rowHeight,i%2 ? rgb(1,1,1) : blue);
-          text(i ? card.ratings?.[key]===n ? "X" : "" : n,x+label+(n-1)*24,dy+1,24,Math.min(10,rowHeight-2),bold,dark,true);
+        for(let n=1;n<=5;n++) {
+          box(x+label+(n-1)*cell,dy,cell,rowHeight,i%2 ? rgb(1,1,1) : blue);
+          text(i ? card.ratings?.[key]===n ? "X" : "" : n,x+label+(n-1)*cell,dy+1,cell,Math.min(10,rowHeight-2),bold,dark,true);
         }
       });
     };
     const summaryBottom = Math.max(255,220+grades.length*gh) + summary.length*17;
     const dy=Math.max(409,end+43,summaryBottom+5);
     domain("AFFECTIVE DOMAIN",["Punctuality","Neatness","Politeness","Honesty","Cooperation with others","Leadership","Helping others","Emotional stability","Health","Attitude to school work","Attentiveness","Perseverance","Speaking/writing","Relationship with teachers"],left,dy,305);
-    domain("PSYCHOMOTOR DOMAIN",["Handling tools","Games","Sports","Drawing & painting","Musical skills","Verbal fluency"],right-214,dy+12,214);
+    domain("PSYCHOMOTOR DOMAIN",["Handling tools","Games","Sports","Drawing & painting","Musical skills"],right-214,dy+12,214);
     if (card.historicalMembershipUnconfirmed) text("Historical subject membership is unavailable for this period.",right-214,dy+77,214,9,italic);
     const commentBox = (label: string, value: string | undefined, y: number) => {
       box(left,y,right-left,37);

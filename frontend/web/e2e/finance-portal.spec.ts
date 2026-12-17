@@ -935,7 +935,7 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   const initial = await (await page.request.get(preview)).json();
   const ratings = Object.fromEntries(["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others", "Leadership", "Helping others",
     "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance", "Speaking/writing", "Relationship with teachers",
-    "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"].map((key, i) => [key, i % 3 + 1]));
+    "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills"].map((key, i) => [key, i % 5 + 1]));
   await put(preview, { checkRevision:true, expectedTeacherRevision:initial.teacherRevision, expectedDetailsRevision:initial.detailsRevision,
     comment:"Fictional teacher observation: steady progress and thoughtful participation.", details:{schoolOpened:100,present:98,absent:2,ratings} });
   await put(preview, { checkRevision:true, expectedPrincipalRevision:initial.principalRevision,
@@ -958,6 +958,8 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m => Buffer.from(m[1], "hex").toString("latin1")).join("\n");
   for (const subject of subjects) expect(text).toContain(subject.name);
   for (const rating of Object.keys(ratings)) expect(text).toContain(rating);
+  expect(text).not.toContain("Verbal fluency");
+  expect(text).toContain("THIS TERM ENDS");
   expect(text).toContain("Fictional teacher observation");
   expect(text).toContain("Fictional principal observation");
   expect(text).not.toContain("NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT");

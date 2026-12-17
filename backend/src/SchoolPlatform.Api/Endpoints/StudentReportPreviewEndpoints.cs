@@ -236,8 +236,8 @@ public static class StudentReportPreviewEndpoints
                     if (details.SchoolOpened is < 0 || details.Present is < 0 || details.Absent is < 0 ||
                         details.SchoolOpened is > 366 || details.Present is > 366 || details.Absent is > 366 ||
                         (details.SchoolOpened is int opened && ((details.Present ?? 0) + (details.Absent ?? 0) > opened)) ||
-                        (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 3)))
-                        return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 3." });
+                        (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 5)))
+                        return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 5." });
                     var detailsChange = new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
                         newValuesJson: System.Text.Json.JsonSerializer.Serialize(details));
                     detailsChange.EnsureCreatedAfter(detailsRevision?.CreatedAtUtc);
