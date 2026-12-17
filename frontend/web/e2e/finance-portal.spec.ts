@@ -460,3 +460,39 @@ test("cash statement combines fee receipts and non-fee income with expenses and 
   expect(corrected.netCash - baseline.netCash).toBeCloseTo(75.25, 2);
   expect(corrected.entries.find((row: { id: string }) => row.id === entry.id)?.voidedAtUtc).toBeTruthy();
 });
+
+test("next-session billing previews a class rate and repeat generation leaves charges unchanged", async ({ page }) => {
+  await signIn(page, fixture.adminEmail, fixture.password, "admin");
+  await page.goto(`/app/${slug}/fees-management/next-session`);
+  await expect(page.getByRole("navigation", { name: "School portal" }).getByRole("link", { name: "Next Session Billing" })).toHaveAttribute("aria-current", "page");
+  await page.getByLabel("Destination session").selectOption(fixture.sessionId);
+  await page.getByLabel("Destination term").selectOption(fixture.termTwoId);
+  const classSelect = page.getByLabel("Class", { exact: true });
+  const financeClass = await classSelect.locator("option").filter({ hasText: "Finance JSS 1" }).getAttribute("value");
+  await classSelect.selectOption(financeClass!);
+  await page.getByLabel("Tuition fee item").selectOption({ label: "Tuition" });
+  await page.getByLabel("Tuition per student").fill("5000");
+  const preview = page.waitForResponse(response => response.url().endsWith("/api/fees/class-tuition"));
+  await page.getByRole("button", { name: "Preview class tuition" }).click();
+  const plan = await (await preview).json();
+  expect(plan.newCharges).toBeGreaterThan(0);
+  expect(plan.newTuition).toBe(plan.newCharges * 5000);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Save rate and generate charges" }).click();
+  await expect(page.getByRole("status")).toContainText("Class tuition saved");
+  await page.getByRole("button", { name: "Preview class tuition" }).click();
+  await expect(page.getByText(/0 new charges/)).toBeVisible();
+  await page.getByLabel("Source term").selectOption(fixture.termId);
+  const before = await fetchOverview(page, fixture.sessionId, fixture.termTwoId);
+  const carryPreview = page.waitForResponse(response => response.url().endsWith("/api/fees/carry-forward/preview"));
+  await page.getByRole("button", { name: "Preview carry-forward" }).click();
+  const balances = await (await carryPreview).json();
+  expect(balances.debitAmount).toBeGreaterThan(0);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Confirm carry-forward" }).click();
+  await expect(page.getByRole("status")).toContainText("Carry-forward completed");
+  const after = await fetchOverview(page, fixture.sessionId, fixture.termTwoId);
+  expect(after.body.totalBilled).toBe(before.body.totalBilled);
+  expect(after.body.debitAdjustments - before.body.debitAdjustments).toBeCloseTo(balances.debitAmount, 2);
+
+});

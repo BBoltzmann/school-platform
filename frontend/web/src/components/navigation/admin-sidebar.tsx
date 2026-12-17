@@ -42,7 +42,9 @@ export function SidebarNavigation({
 
                 const active =
                   pathname === href ||
-                  pathname.startsWith(`${href}/`);
+                  (pathname.startsWith(`${href}/`) && !group.items.some(other => other.href !== item.href &&
+                    other.href.startsWith(`${item.href}/`) && (pathname === `/app/${tenantSlug}/${other.href}` ||
+                      pathname.startsWith(`/app/${tenantSlug}/${other.href}/`))));
 
                 const Icon = item.icon;
 

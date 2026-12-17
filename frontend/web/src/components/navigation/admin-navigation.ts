@@ -82,6 +82,12 @@ export const adminNavigation = [
         permission: "finance.read",
         icon: FileText,
       },
+      {
+        title: "Next Session Billing",
+        href: "fees-management/next-session",
+        permission: "finance.configure",
+        icon: CalendarClock,
+      },
     ],
   },
   {
