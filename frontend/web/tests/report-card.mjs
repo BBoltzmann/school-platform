@@ -118,3 +118,18 @@ test('PDF uses supplied school contacts and places position below class count', 
   assert.ok(text.indexOf('No. in class') < text.indexOf('Position in class'));
   assert.ok(text.indexOf('Position in class') < text.indexOf('Subjects offered'));
 });
+
+test('individual and bulk report pages do not contain the removed policy heading', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const card = toReportCard(regular);
+  for (const cards of [[card], [card, {...card, studentName:'Synthetic Second Student'}]]) {
+    const bytes = await renderReportCards(cards);
+    const raw = Buffer.from(bytes).toString('latin1');
+    const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m => {
+      try { return [inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1')]; } catch { return []; }
+    }).join('\n');
+    const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m => Buffer.from(m[1], 'hex').toString('latin1')).join('\n');
+    assert.doesNotMatch(text, /NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT/i);
+    assert.match(text, /SUBJECTS/);
+  }
+});

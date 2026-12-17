@@ -11,18 +11,19 @@ public static class StudentReportPreviewEndpoints
 {
     public static void MapStudentReportPreviewEndpoints(WebApplication app)
     {
-        app.MapPut("/api/reports/terms/{termId:guid}/grade-scale", async (Guid termId, GradeBand[] bands,
+        app.MapPut("/api/reports/terms/{termId:guid}/grade-scale", async (Guid termId, GradeScaleInput input,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
         {
             if (!user.HasPermission("academics.configure")) return Results.Forbid();
             if (!await db.AcademicTerms.AnyAsync(x => x.TenantId == tenant.TenantId && x.Id == termId, ct)) return Results.NotFound();
-            if (bands.Length is < 1 or > 15 || bands.Any(b => b is null || b.Minimum < 0m || b.Minimum > 100m ||
+            if (input.CheckRevision != true) return Results.Conflict(new { error = "Reload the grade key before saving." });
+            var bands = input.Bands;
+            if (bands is null || bands.Length is < 1 or > 15 || bands.Any(b => b is null || b.Minimum < 0m || b.Minimum > 100m ||
                 string.IsNullOrWhiteSpace(b.Grade) || b.Grade.Length > 12 || string.IsNullOrWhiteSpace(b.Description) || b.Description.Length > 60) ||
                 bands.Select(b => b.Minimum).Distinct().Count() != bands.Length || !bands.Any(b => b.Minimum == 0m) ||
                 bands.Select(b => b.Grade.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bands.Length)
                 return Results.BadRequest(new { error = "Provide unique grade labels and lower boundaries covering zero through 100." });
-            // Preserve deterministic latest-key ordering across hosts with skewed clocks.
-            // This lock serializes writers but does not yet reject stale grade-key forms.
+            // Serialize first and subsequent key saves on a stable term row.
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             if (db.Database.IsNpgsql())
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -30,10 +31,12 @@ public static class StudentReportPreviewEndpoints
                     """, ct);
             var previous = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenant.TenantId &&
                 x.Action == GradeScaleAction && x.EntityId == termId).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => (DateTime?)x.CreatedAtUtc).FirstOrDefaultAsync(ct);
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.CreatedAtUtc }).FirstOrDefaultAsync(ct);
+            if (previous?.Id != input.ExpectedRevision)
+                return Results.Conflict(new { error = "The grade key changed. Reload it before saving." });
             var entry = new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
                 newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray()));
-            entry.EnsureCreatedAfter(previous);
+            entry.EnsureCreatedAfter(previous?.CreatedAtUtc);
             db.AuditLogs.Add(entry);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -259,10 +262,10 @@ public static class StudentReportPreviewEndpoints
                 x.Action == detailsScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
             var reportDetails = detailsRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsRow.NewValuesJson);
-            var gradeJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            var gradeRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var gradeBands = gradeJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeJson);
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var gradeBands = gradeRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeRow.NewValuesJson);
             var frozen = await SubjectOfferingHistory.GetSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
             var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
                 frozen?.Members is null;
@@ -547,6 +550,7 @@ public static class StudentReportPreviewEndpoints
                 principalRevision = (Guid?)principalRow?.Id,
                 canEditPrincipalComment,
                 gradeBands,
+                gradeRevision = (Guid?)gradeRow?.Id,
                 schoolOpened = reportDetails?.SchoolOpened,
                 present = reportDetails?.Present,
                 absent = reportDetails?.Absent,
@@ -596,6 +600,7 @@ public static class StudentReportPreviewEndpoints
 
     private const string GradeScaleAction = "report.grade_scale.configured";
     private sealed record GradeBand(decimal Minimum, string Grade, string Description);
+    private sealed record GradeScaleInput(GradeBand[]? Bands, bool? CheckRevision, Guid? ExpectedRevision);
     private static readonly HashSet<string> RatingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others",
         "Leadership", "Helping others", "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance",
         "Speaking/writing", "Relationship with teachers", "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"];

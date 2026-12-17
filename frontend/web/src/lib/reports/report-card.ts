@@ -17,7 +17,7 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
   const bold = await pdf.embedFont(StandardFonts.TimesRomanBold);
   const italic = await pdf.embedFont(StandardFonts.TimesRomanBoldItalic);
   const blue = rgb(.85,.91,.96), stripe = rgb(.94,.97,.99), line = rgb(.68,.78,.87);
-  const dark = rgb(.06,.09,.13), red = rgb(.72,.04,.05), green = rgb(.02,.39,.23);
+  const dark = rgb(.06,.09,.13), red = rgb(.72,.04,.05);
   const logoUrl = identity.logoDataUrl;
   const logo = logoUrl?.startsWith("data:image/png;") ? await pdf.embedPng(logoUrl)
     : logoUrl?.startsWith("data:image/jpeg;") ? await pdf.embedJpg(logoUrl) : null;
@@ -45,8 +45,7 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     text(identity.schoolName ?? "ANTIOCH ROYAL COLLEGE", left+74, 23, right-left-148, 20, bold, red, true);
     text([identity.address, identity.locality].filter(Boolean).join(" · "), left+74, 46, right-left-148, 9, italic, dark, true);
     text([identity.phone, identity.email].filter(Boolean).join(" · "), left+74, 59, right-left-148, 9, normal, dark, true);
-    text("NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT", left, 74, right-left, 13, bold, green, true);
-    rule(96,89,W-96,green);
+    rule(96,89,W-96);
     const labels = [["NAME OF STUDENT",card.studentName,"TIMES PRESENT",card.present], ["ADMISSION NO.",card.admissionNumber,"TIMES ABSENT",card.absent],
       ["CLASS",card.className,"NEXT TERM BEGINS",card.nextTermBegins], ["TERM",card.academicTermName,"TIMES SCHOOL OPENED",card.schoolOpened],
       ["SESSION",card.sessionName,"TERM ENDS",card.termEnds]];

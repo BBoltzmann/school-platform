@@ -85,6 +85,7 @@ type Report = {
   absent?: number | null;
   ratings?: Record<string, number> | null;
   gradeBands?: { minimum: number; grade: string; description: string }[] | null;
+  gradeRevision: string | null;
   canConfigureGradeScale?: boolean;
   canEditComment?: boolean;
 };
@@ -230,7 +231,7 @@ export function StudentReportPreview({
         return { minimum:Number(minimum), grade:grade.trim(), description:description.join(",").trim() };
       });
       const reply = await fetch(`/api/reports/terms/${report.academicTermId}/grade-scale`, {
-        method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(bands),
+        method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({ bands, checkRevision: true, expectedRevision: report.gradeRevision }),
       });
       if (!reply.ok) throw new Error((await reply.json().catch(()=>({}))).error ?? "Unable to save the grade key.");
       await load(report.academicTermId,new AbortController().signal);

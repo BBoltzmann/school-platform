@@ -573,13 +573,22 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   expect(reloaded.principalComment).toBe(principalNote);
   expect(reloaded.ratings.Neatness).toBe(3);
   const scale = `/api/reports/terms/${term}/grade-scale`;
-  expect((await page.request.put(scale,{data:[{minimum:50,grade:"A",description:"Invalid gap"}]})).status()).toBe(400);
+  const scaleRevision = reloaded.gradeRevision;
+  expect((await page.request.put(scale,{data:{checkRevision:true,expectedRevision:scaleRevision,bands:[{minimum:50,grade:"A",description:"Invalid gap"}]}})).status()).toBe(400);
   const bands = [{minimum:75,grade:"A",description:"Excellent"},{minimum:0,grade:"B",description:"Developing"}];
-  expect((await page.request.put(scale,{data:bands})).status()).toBe(204);
-  expect((await (await page.request.get(preview)).json()).gradeBands).toEqual(bands);
+  expect((await page.request.put(scale,{data:{checkRevision:true,expectedRevision:scaleRevision,bands}})).status()).toBe(204);
+  const savedScale = await (await page.request.get(preview)).json();
+  expect(savedScale.gradeBands).toEqual(bands);
+  expect((await page.request.put(scale,{data:{checkRevision:true,expectedRevision:scaleRevision,bands}})).status()).toBe(409);
+  expect((await page.request.put(scale,{data:{bands}})).status()).toBe(409);
   const revisedBands = [{minimum:70,grade:"A1",description:"Fictional test"},{minimum:0,grade:"F",description:"Fictional test"}];
-  expect((await page.request.put(scale,{data:revisedBands})).status()).toBe(204);
-  expect((await (await page.request.get(preview)).json()).gradeBands).toEqual(revisedBands);
+  const competitors = await Promise.all([
+    page.request.put(scale,{data:{checkRevision:true,expectedRevision:savedScale.gradeRevision,bands:revisedBands}}),
+    page.request.put(scale,{data:{checkRevision:true,expectedRevision:savedScale.gradeRevision,bands}}),
+  ]);
+  expect(competitors.map(response=>response.status()).sort()).toEqual([204,409]);
+  const winningScale = await (await page.request.get(preview)).json();
+  expect([JSON.stringify(bands),JSON.stringify(revisedBands)]).toContain(JSON.stringify(winningScale.gradeBands));
   const other = await page.request.get(`/api/students/${fixture.students.ayo.id}/report-preview?academicTermId=${term}`);
   expect(other.ok()).toBeTruthy();
   expect((await other.json()).teacherComment).toBeNull();
