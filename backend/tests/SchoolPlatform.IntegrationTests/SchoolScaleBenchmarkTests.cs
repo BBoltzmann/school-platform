@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SchoolPlatform.Application.Authentication;
 using SchoolPlatform.Domain.Academics;
+using SchoolPlatform.Domain.Assessments;
 using SchoolPlatform.Domain.Fees;
 using SchoolPlatform.Domain.Students;
 using SchoolPlatform.Infrastructure.Persistence;
@@ -34,6 +35,11 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
         db.AddRange(classes.Select(x=>new ClassSubject(tenant.Id,x.Id,subject.Id)));
         client.Timeout = TimeSpan.FromSeconds(12);
         db.AddRange(classes);
+        var assessments = classes.Select(group => new[] {
+            new AcademicAssessment(tenant.Id,session.Id,term.Id,group.Id,subject.Id,"Test","Synthetic test",20m,40m,1),
+            new AcademicAssessment(tenant.Id,session.Id,term.Id,group.Id,subject.Id,"Exam","Synthetic exam",60m,60m,2)
+        }).ToArray();
+        db.AddRange(assessments.SelectMany(x=>x));
         await db.SaveChangesAsync();
         using var login = await client.PostAsJsonAsync("/api/auth/login",new LoginRequest(AuthenticationFactory.AdminEmail,
             AuthenticationFactory.OldPassword,"antioch-college"));
@@ -58,7 +64,9 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
                         new(2012,1,1),"Female",new(2026,1,1),null,null);
                     if (selected == Guid.Empty) selected = student.Id;
                     db.AddRange(student,new StudentEnrollment(tenant.Id,student.Id,session.Id,level.Id,classes[seeded/40].Id,new(2026,1,1),true),
-                        new StudentFeeCharge(tenant.Id,student.Id,session.Id,term.Id,item.Id,null,null,"Benchmark tuition",100m));
+                        new StudentFeeCharge(tenant.Id,student.Id,session.Id,term.Id,item.Id,null,null,"Benchmark tuition",100m),
+                        new AcademicAssessmentScore(tenant.Id,assessments[seeded/40][0].Id,student.Id,12m + seeded%8),
+                        new AcademicAssessmentScore(tenant.Id,assessments[seeded/40][1].Id,student.Id,35m + seeded%20));
                 }
                 await db.SaveChangesAsync();
                 db.ChangeTracker.Clear();
@@ -71,7 +79,8 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
                 ("finance overview",$"/api/fees/overview?academicSessionId={session.Id}&academicTermId={term.Id}"),
                 ("outstanding",$"/api/fees/outstanding?academicTermId={term.Id}"), ("inventory setup","/api/inventory/setup"),
                 ("gradebook",$"/api/assessments/gradebook?academicTermId={term.Id}&classGroupId={classes[0].Id}&subjectId={subject.Id}"),
-                ("timetable readiness",$"/api/timetable/readiness?academicTermId={term.Id}"),
+                ("result readiness",$"/api/assessments/readiness/report?academicTermId={term.Id}"),
+                ("timetable readiness","/api/timetable/readiness"),
                 ("report data",$"/api/students/{selected}/report-preview?academicTermId={term.Id}"),
             })
             {
