@@ -65,7 +65,7 @@ export function NextSessionBilling({ setup }: { setup: FeesSetup }) {
       <h2 className="font-semibold">1. Set default class tuition and generate charges</h2>
       <p className="text-sm text-muted-foreground">Set one rate for the entire class in the selected term. Existing or cancelled charges for the selected fee item are not recreated.</p>
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="text-sm">Class<select disabled={busy} className={field} value={classGroupId} onChange={e => { setClass(e.target.value); setTuition(null); }}><option value="">Select a class</option>{setup.classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label className="text-sm">Class<select aria-label="Class" disabled={busy} className={field} value={classGroupId} onChange={e => { setClass(e.target.value); setTuition(null); }}><option value="">Select a class</option>{setup.classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         <label className="text-sm">Tuition fee item<select disabled={busy} className={field} value={feeItemId} onChange={e => { setItem(e.target.value); setTuition(null); }}><option value="">Select a fee item</option>{setup.feeItems.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
         <label className="text-sm">Tuition per student (₦)<input disabled={busy} className={field} type="number" min="0.01" step="0.01" value={amount} onChange={e => { setAmount(e.target.value); setTuition(null); }} /></label>
       </div>
