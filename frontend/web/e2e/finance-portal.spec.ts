@@ -818,13 +818,27 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     await page.reload();
     await expect(page.getByText("Senior Geometry Teacher",{exact:true}).first()).toBeVisible();
     await page.getByRole("button",{name:"Add Assignment",exact:true}).click();
-    await dialog.getByLabel("Class",{exact:true}).selectOption({label:"Finance JSS 1"});
-    await dialog.getByLabel("Subject",{exact:true}).selectOption({label:"Synthetic geometry"});
-    const assign=page.waitForResponse(r=>r.url().endsWith("/api/teaching-assignments") && r.request().method()==="POST");
-    await dialog.getByRole("button",{name:"Add Assignment",exact:true}).click();
-    const assigned=await assign;
-    expect(assigned.ok(),await assigned.text()).toBeTruthy();
+    const classSelect = dialog.getByLabel("Class", { exact: true });
+    await classSelect.selectOption({ label: "Junior Secondary — Finance JSS 1" });
+    const classGroupId = await classSelect.inputValue();
+    const subjectSelect = dialog.getByLabel("Subject", { exact: true });
+    await subjectSelect.selectOption({ label: "Synthetic geometry" });
+    const subjectId = (await subject.json()).id;
+    await expect(subjectSelect).toHaveValue(subjectId);
+    const assign = page.waitForResponse(r => r.url().endsWith("/api/teaching-assignments") && r.request().method() === "POST");
+    await dialog.getByRole("button", { name: "Add Assignment", exact: true }).click();
+    const assigned = await assign;
+    expect(assigned.ok(), await assigned.text()).toBeTruthy();
+    expect(await assigned.json()).toMatchObject({
+      staffMemberId: staff.id, staffName: "Synthetic GeometryTeacher", classGroupId,
+      classGroupName: "Finance JSS 1", subjectId, subjectName: "Synthetic geometry", isActive: true,
+    });
     await page.reload();
-    await expect(page.getByText("Synthetic geometry",{exact:true})).toBeVisible();
+    await expect(page.getByText("Senior Geometry Teacher", { exact: true }).first()).toBeVisible();
+    const assignment = page.getByRole("row").filter({
+      has: page.getByRole("cell", { name: "Synthetic geometry", exact: true }),
+    });
+    await expect(assignment).toHaveCount(1);
+    await expect(assignment.getByRole("cell", { name: "Finance JSS 1", exact: true })).toBeVisible();
   });
 });
