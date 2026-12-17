@@ -5,7 +5,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Printer, RefreshCcw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { finalSubjectResult } from "@/lib/reports/report-card-data";
+import { recordedSubjectResult } from "@/lib/reports/report-card-data";
 
 type Mark = {
   assessmentId: string;
@@ -45,6 +45,7 @@ type Report = {
   academicTermId: string;
   academicTermName: string;
   termEnds?: string | null;
+  closingDateRevision: string | null;
   terms: { id: string; name: string }[];
   subjects: Subject[];
   totalSubjects: number;
@@ -120,6 +121,7 @@ export function StudentReportPreview({
   const [attendance, setAttendance] = useState({schoolOpened:"",present:"",absent:""});
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [gradeText, setGradeText] = useState("");
+  const [closingDate, setClosingDate] = useState("");
   const [comment, setComment] = useState("");
   const [principalComment, setPrincipalComment] = useState("");
   const [saving, setSaving] = useState(false);
@@ -140,6 +142,7 @@ export function StudentReportPreview({
         setPrincipalComment(r.principalComment ?? "");
         setAttendance({schoolOpened:String(r.schoolOpened ?? ""),present:String(r.present ?? ""),absent:String(r.absent ?? "")});
         setRatings(r.ratings ?? {});
+        setClosingDate(r.termEnds ?? "");
         setGradeText(r.gradeBands?.map(b=>`${b.minimum},${b.grade},${b.description}`).join("\n") ?? "");
         const selections: Record<string, string> = {};
         for (const group of (result as Report).parallelGroups ?? [])
@@ -220,6 +223,22 @@ export function StudentReportPreview({
     finally { setSaving(false); }
   }
 
+  async function saveClosingDate() {
+    if (!report || !closingDate) return;
+    if (!window.confirm("This changes the reporting closing date for every class in this term. Continue?")) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/reports/terms/${encodeURIComponent(report.academicTermId)}/closing-date`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date:closingDate, checkRevision:true, expectedRevision:report.closingDateRevision }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(()=>({}))).error ?? `Unable to save the term date (HTTP ${response.status}).`);
+      await load(report.academicTermId, new AbortController().signal);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save the term date."); }
+    finally { setSaving(false); }
+  }
+
   async function saveGrades() {
     if (!report) return;
     setSaving(true);
@@ -231,10 +250,16 @@ export function StudentReportPreview({
           throw new Error("Enter one minimum, grade, and description per line.");
         return { minimum:Number(minimum), grade:grade.trim(), description:description.join(",").trim() };
       });
+      if (!bands.some(b => b.minimum === 0)) throw new Error("Add the approved lowest band with minimum 0 so every score is covered.");
       const reply = await fetch(`/api/reports/terms/${report.academicTermId}/grade-scale`, {
         method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({ bands, checkRevision: true, expectedRevision: report.gradeRevision }),
       });
-      if (!reply.ok) throw new Error((await reply.json().catch(()=>({}))).error ?? "Unable to save the grade key.");
+      if (!reply.ok) {
+        const detail = (await reply.json().catch(()=>({}))).error;
+        const fallback = reply.status === 404 ? "Grade-key service is unavailable in this deployment. Ask your administrator to check the application version." :
+          reply.status === 403 ? "Your account cannot change the school-wide grade key." : `Unable to save the grade key (HTTP ${reply.status}).`;
+        throw new Error(detail ?? fallback);
+      }
       await load(report.academicTermId,new AbortController().signal);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save the grade key."); }
     finally { setSaving(false); }
@@ -292,6 +317,12 @@ export function StudentReportPreview({
               maxLength={1200} value={comment} onChange={event => setComment(event.target.value)} />
             <details className="my-3">
               <summary className="cursor-pointer text-sm">Attendance and domain ratings</summary>
+              {report.canConfigureGradeScale && <div className="mt-2 rounded border p-2 text-sm">
+                <label htmlFor="report-term-end">This term ends (school-wide report date)</label>
+                <div className="flex flex-wrap gap-2"><input id="report-term-end" type="date" className="rounded border p-1" value={closingDate} onChange={event=>setClosingDate(event.target.value)} />
+                  <Button type="button" variant="outline" disabled={saving || !closingDate} onClick={() => void saveClosingDate()}>Save term ending</Button></div>
+                <p className="text-xs text-muted-foreground">Applies to reports for all classes; does not change the academic schedule or deadlines.</p>
+              </div>}
               <div className="mt-2 grid gap-2 sm:grid-cols-3">
                 {(Object.keys(attendanceKeys) as (keyof typeof attendanceKeys)[]).map(key=><label key={key} className="text-sm">{attendanceKeys[key]}
                   <input type="number" min={0} max={366} className="block w-full rounded border p-1" value={attendance[key]}
@@ -408,13 +439,15 @@ export function StudentReportPreview({
           </div>)}
         </section>}
         <section className="rounded-lg border p-4" aria-label="Final report calculation">
-          <h3 className="font-semibold">Final report calculation</h3>
-          <p className="mt-1 text-xs text-muted-foreground">A final total requires a configured Exam, all marks and 100% total weight. Review assessment types rather than inferring them from titles.</p>
-          {report.historyUnconfirmed ? <p className="mt-2 text-sm">Historical subject membership is unavailable for this period.</p> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Subject</th><th>CA</th><th>Exam</th><th>Total / 100</th><th>Grade</th></tr></thead>
+          <h3 className="font-semibold">Recorded report calculation</h3>
+          <p className="mt-1 text-xs text-muted-foreground">A subject with any recorded score counts out of 100. Missing scores add no marks; results marked provisional may change when marks are entered.</p>
+          {report.historyUnconfirmed ? <p className="mt-2 text-sm">Historical subject membership is unavailable for this period.</p> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Subject</th><th>CA</th><th>Exam</th><th>Total (100)</th><th>Grade</th></tr></thead>
             <tbody>{report.subjects.map(subject => {
-              const result = finalSubjectResult(subject.assessments);
-              const grade = result.total === null ? null : [...(report.gradeBands ?? [])].sort((a,b)=>b.minimum-a.minimum).find(b=>result.total! >= b.minimum)?.grade;
-              return <tr key={subject.subjectId}><td>{subject.subjectName}</td><td>{result.ca ?? "—"}</td><td>{result.exam ?? "—"}</td><td>{result.total ?? "Incomplete"}</td><td>{grade ?? "—"}</td></tr>;
+              const result = recordedSubjectResult(subject.assessments);
+              const percent = result.percent;
+              const grade = percent === null ? null : [...(report.gradeBands ?? [])].sort((a,b)=>b.minimum-a.minimum).find(b=>percent >= b.minimum)?.grade;
+              const fmt = (n:number | null) => n == null ? "—" : new Intl.NumberFormat("en",{maximumFractionDigits:2}).format(n);
+              return <tr key={subject.subjectId}><td>{subject.subjectName}</td><td>{fmt(result.ca)}</td><td>{fmt(result.exam)}</td><td>{result.invalid ? "Review marks" : fmt(result.total)}</td><td>{grade ? `${grade}${result.partial ? "*" : ""}` : "—"}</td></tr>;
             })}</tbody></table></div>}
         </section>
         <section className="break-inside-avoid rounded-lg border p-4 print:border-black print:p-2">
@@ -486,7 +519,7 @@ export function StudentReportPreview({
           </article>)}
         </section>
         <footer className="border-t pt-4 text-xs text-muted-foreground">
-          Internal assessment draft. Not approved, certified, or released to a parent or guardian. A missing score is not zero.
+          Internal assessment draft. Not approved, certified, or released to a parent or guardian. Missing scores are not saved as zero.
         </footer>
       </>}
     </main>

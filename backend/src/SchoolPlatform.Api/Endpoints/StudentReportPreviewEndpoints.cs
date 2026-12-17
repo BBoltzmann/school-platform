@@ -44,6 +44,34 @@ public static class StudentReportPreviewEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
+        // Reporting display date, intentionally separate from the academic term's
+        // scheduling/deadline dates. One revision per tenant and term, not per pupil.
+        app.MapPut("/api/reports/terms/{termId:guid}/closing-date", async (Guid termId, ClosingDateInput input,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+        {
+            if (!user.HasPermission("academics.configure")) return Results.Forbid();
+            if (input.CheckRevision != true) return Results.Conflict(new { error = "Reload the term date before saving." });
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM academic_terms WHERE "TenantId" = {tenant.TenantId} AND "Id" = {termId} FOR UPDATE
+                    """, ct);
+            var term = await db.AcademicTerms.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant.TenantId && x.Id == termId, ct);
+            if (term is null) return Results.NotFound();
+            if (input.Date < term.StartDate || input.Date > term.EndDate.AddDays(30))
+                return Results.BadRequest(new { error = "The reporting closing date must be within the term or up to 30 days after its end." });
+            var previous = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenant.TenantId && x.Action == ClosingDateAction && x.EntityId == termId)
+                .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).Select(x => new { x.Id, x.CreatedAtUtc }).FirstOrDefaultAsync(ct);
+            if (previous?.Id != input.ExpectedRevision) return Results.Conflict(new { error = "The term date changed. Reload before saving." });
+            var entry = new AuditLog(tenant.TenantId, user.UserId, ClosingDateAction, "AcademicTerm", termId,
+                newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Date));
+            entry.EnsureCreatedAfter(previous?.CreatedAtUtc);
+            db.AuditLogs.Add(entry);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization();
+
         app.MapGet("/api/reports/classes/{classId:guid}/roster", async (Guid classId, Guid academicTermId,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
         {
@@ -266,7 +294,19 @@ public static class StudentReportPreviewEndpoints
             var gradeRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var closingRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == ClosingDateAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var closingDate = closingRow?.NewValuesJson is null ? chosen.EndDate : System.Text.Json.JsonSerializer.Deserialize<DateOnly>(closingRow.NewValuesJson);
             var gradeBands = gradeRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeRow.NewValuesJson);
+            // Default applies only to Antioch and only when no term-specific key exists.
+            // A saved school key always wins and is never overwritten by this fallback.
+            if (gradeBands is null)
+            {
+                var tenantName = await database.Tenants.AsNoTracking().Where(t => t.Id == tenantId).Select(t => t.Name).SingleAsync(cancellationToken);
+                if (string.Equals(tenantName.Trim(), "ANTIOCH ROYAL COLLEGE", StringComparison.OrdinalIgnoreCase))
+                    gradeBands = AntiochDefaultGradeBands;
+            }
             string? ConfiguredGrade(decimal? percent) => percent.HasValue
                 ? gradeBands?.OrderByDescending(x => x.Minimum).FirstOrDefault(x => percent.Value >= x.Minimum)?.Grade
                 : null;
@@ -549,7 +589,9 @@ public static class StudentReportPreviewEndpoints
                 enrollment.IsActive,
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
-                termEnds = chosen.EndDate,
+                academicTermSortOrder = chosen.SortOrder,
+                termEnds = closingDate,
+                closingDateRevision = (Guid?)closingRow?.Id,
                 teacherComment,
                 teacherRevision = (Guid?)commentRow?.Id,
                 detailsRevision = (Guid?)detailsRow?.Id,
@@ -604,8 +646,15 @@ public static class StudentReportPreviewEndpoints
         }).RequireAuthorization();
     }
 
+    private const string ClosingDateAction = "report.closing_date.configured";
+    private sealed record ClosingDateInput(DateOnly Date, bool? CheckRevision, Guid? ExpectedRevision);
     private const string GradeScaleAction = "report.grade_scale.configured";
     private sealed record GradeBand(decimal Minimum, string Grade, string Description);
+    // School-supplied scale: 45 belongs to D7, so E8 is 40 to below 45.
+    private static readonly GradeBand[] AntiochDefaultGradeBands = [
+        new(75m, "A1", "Excellent"), new(70m, "B2", "Very good"), new(65m, "B3", "Good"),
+        new(60m, "C4", "Credit"), new(55m, "C5", "Credit"), new(50m, "C6", "Credit"),
+        new(45m, "D7", "Pass"), new(40m, "E8", "Fail"), new(0m, "F9", "Fail")];
     private sealed record GradeScaleInput(GradeBand[]? Bands, bool? CheckRevision, Guid? ExpectedRevision);
     private static readonly HashSet<string> RatingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others",
         "Leadership", "Helping others", "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance",

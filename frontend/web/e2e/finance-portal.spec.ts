@@ -592,9 +592,19 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   expect(competitors.map(response=>response.status()).sort()).toEqual([204,409]);
   const winningScale = await (await page.request.get(preview)).json();
   expect([JSON.stringify(bands),JSON.stringify(revisedBands)]).toContain(JSON.stringify(winningScale.gradeBands));
+  const datePath = `/api/reports/terms/${term}/closing-date`;
+  const dateUpdate = {date:winningScale.termEnds, checkRevision:true, expectedRevision:winningScale.closingDateRevision};
+  expect((await page.request.put(datePath,{data:dateUpdate})).status()).toBe(204);
+  expect((await page.request.put(datePath,{data:dateUpdate})).status()).toBe(409);
+  const dated = await (await page.request.get(preview)).json();
+  expect(dated.termEnds).toBe(winningScale.termEnds);
+  expect(dated.closingDateRevision).toBeTruthy();
   const other = await page.request.get(`/api/students/${fixture.students.ayo.id}/report-preview?academicTermId=${term}`);
   expect(other.ok()).toBeTruthy();
-  expect((await other.json()).teacherComment).toBeNull();
+  const otherReport = await other.json();
+  expect(otherReport.teacherComment).toBeNull();
+  expect(otherReport.termEnds).toBe(dated.termEnds);
+  expect(otherReport.gradeBands).toEqual(winningScale.gradeBands);
   const url = `/api/reports/report-card?studentId=${id}&academicTermId=${term}`;
   for (const [route, disposition, count] of [[url,"inline",1], [`${url}&download`,"attachment",1],
     [`/api/reports/report-card?classId=${report.classGroupId}&academicTermId=${term}`,"inline",2]] as const) {
@@ -613,6 +623,7 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   const teacherPage = await teacher.newPage();
   await signIn(teacherPage, fixture.teacherEmail, fixture.teacherPassword, "staff");
   expect((await teacherPage.request.put(preview, { data: { comment:"Unauthorized edit" } })).status()).toBe(403);
+  expect((await teacherPage.request.put(datePath, { data: {...dateUpdate, expectedRevision:dated.closingDateRevision} })).status()).toBe(403);
   await teacher.close();
 });
 
