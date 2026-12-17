@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Printer, RefreshCcw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { finalSubjectResult } from "@/lib/reports/report-card-data";
 
 type Mark = {
   assessmentId: string;
@@ -33,6 +34,7 @@ type Subject = {
 };
 type Report = {
   studentId: string;
+  historyUnconfirmed: boolean;
   studentName: string;
   admissionNumber: string;
   status: string;
@@ -372,6 +374,16 @@ export function StudentReportPreview({
               onClick={() => void correctMark(mark.academicAssessmentId, "restore")}>Restore mark</Button>}
           </div>)}
         </section>}
+        <section className="rounded-lg border p-4" aria-label="Final report calculation">
+          <h3 className="font-semibold">Final report calculation</h3>
+          <p className="mt-1 text-xs text-muted-foreground">A final total requires a configured Exam, all marks and 100% total weight. Review assessment types rather than inferring them from titles.</p>
+          {report.historyUnconfirmed ? <p className="mt-2 text-sm">Historical subject membership is unavailable for this period.</p> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Subject</th><th>CA</th><th>Exam</th><th>Total / 100</th><th>Grade</th></tr></thead>
+            <tbody>{report.subjects.map(subject => {
+              const result = finalSubjectResult(subject.assessments);
+              const grade = result.total === null ? null : [...(report.gradeBands ?? [])].sort((a,b)=>b.minimum-a.minimum).find(b=>result.total! >= b.minimum)?.grade;
+              return <tr key={subject.subjectId}><td>{subject.subjectName}</td><td>{result.ca ?? "—"}</td><td>{result.exam ?? "—"}</td><td>{result.total ?? "Incomplete"}</td><td>{grade ?? "—"}</td></tr>;
+            })}</tbody></table></div>}
+        </section>
         <section className="break-inside-avoid rounded-lg border p-4 print:border-black print:p-2">
           <h3 className="font-semibold">Provisional midterm performance</h3>
           <p className="mt-1 text-xs text-muted-foreground">Projected grades require all configured first-half marks. A missing score is never zero.</p>

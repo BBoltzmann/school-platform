@@ -71,7 +71,7 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     const h = Math.min(17, 264 / Math.max(1, count));
     const obtained = count && card.subjects.every(s=>s.total!=null) ? card.subjects.reduce((a,s)=>a+(s.total??0),0) : null;
     const obtainable = count && card.subjects.every(s=>s.maximum!=null) ? card.subjects.reduce((a,s)=>a+(s.maximum??0),0) : null;
-    card.subjects.forEach((s,i) => row([s.subjectName,fmt(s.ca),fmt(s.exam),`${fmt(s.total)} / ${fmt(s.maximum)}`,fmt(s.previous),s.grade],y0+32+i*h,h,false,i%2===0));
+    card.subjects.forEach((s,i) => row([s.subjectName,fmt(s.ca),fmt(s.exam),s.total == null ? "Incomplete" : `${fmt(s.total)} / ${fmt(s.maximum)}`,fmt(s.previous),s.grade],y0+32+i*h,h,false,i%2===0));
     let end = y0+32+count*h;
     if (!count) { row(["No confirmed subjects","—","—","—","—","—"],end,17); end+=17; }
     row(["Cumulative score","","",fmt(obtained),"",""],end,17,true);

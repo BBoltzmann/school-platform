@@ -54,3 +54,29 @@ test('individual and 40-student bulk PDFs use exactly one portrait A4 page per r
     if(out) await writeFile(`${out}/${name}.pdf`,bytes);
   }
 });
+
+test('a 100% CA-only configuration cannot masquerade as a final result',()=>{
+  const report = {...record, gradeBands:[{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}],
+    subjects:[{subjectId:'digital',subjectName:'Digital Technology',assessments:[
+      {type:'Other',rawScore:54,maximumScore:100,weightPercentage:100}]}]};
+  const result = toReportCard(report).subjects[0];
+  assert.equal(result.ca,54);
+  assert.equal(result.exam,null);
+  assert.equal(result.total,null);
+  assert.equal(result.grade,undefined);
+});
+
+test('saved zero, missing exam and displayed fractional boundary remain distinct',()=>{
+  const report = {...record,gradeBands:[{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}],
+    subjects:[{subjectId:'digital',subjectName:'Digital Technology',assessments:[
+      {type:'Test',rawScore:35,maximumScore:40,weightPercentage:40},
+      {type:'Exam',rawScore:0,maximumScore:60,weightPercentage:60}]}]};
+  assert.equal(toReportCard(report).subjects[0].exam,0);
+  assert.equal(toReportCard(report).subjects[0].total,35);
+  report.subjects[0].assessments[1].rawScore = null;
+  assert.equal(toReportCard(report).subjects[0].total,null);
+  report.subjects[0].assessments[1].rawScore = 34.999;
+  const rounded = toReportCard(report).subjects[0];
+  assert.equal(rounded.total,70);
+  assert.equal(rounded.grade,'A1');
+});
