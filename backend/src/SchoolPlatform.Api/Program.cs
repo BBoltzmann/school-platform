@@ -847,6 +847,7 @@ SchoolPlatform.Api.Endpoints.InventoryEndpoints.MapInventoryEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.FeesEndpoints.MapFeesEndpoints(app);
 SchoolPlatform.Api.Endpoints.StudentBillEndpoints.Map(app);
+SchoolPlatform.Api.Endpoints.StudentBillingLifecycleEndpoints.Map(app);
 SchoolPlatform.Api.Endpoints.ClassTuitionEndpoints.MapClassTuitionEndpoints(app);
 SchoolPlatform.Api.Endpoints.SchoolCashEndpoints.MapSchoolCashEndpoints(app);
 

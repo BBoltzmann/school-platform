@@ -1,3 +1,4 @@
+import { BillingLifecycle } from "@/components/students/billing-lifecycle";
 import { StudentSubjectOfferings } from "@/components/students/student-subject-offerings";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -574,6 +575,7 @@ export default async function StudentProfilePage({
         </div>
       </div>
       {session.permissions.includes("academics.configure") && <StudentSubjectOfferings studentId={student.id} studentName={name} />}
+      {canViewBilling && <BillingLifecycle studentId={student.id} canEdit={canEdit && session.permissions.includes("finance.configure")} />}
     </div>
   );
 }

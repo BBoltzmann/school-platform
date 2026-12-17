@@ -93,13 +93,13 @@ public interface IFeesService
     Task ReversePaymentAsync(
         Guid paymentId,
         ReverseFeePaymentRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? actorId = null);
 
     Task VoidPaymentAsync(
         Guid studentId,
         Guid paymentId,
         ReverseFeePaymentRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? actorId = null);
 
     Task<IReadOnlyCollection<OutstandingStudentResult>> GetOutstandingAsync(
         Guid academicTermId,

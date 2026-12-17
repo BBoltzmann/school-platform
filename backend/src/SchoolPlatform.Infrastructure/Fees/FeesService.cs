@@ -656,6 +656,11 @@ public sealed class FeesService : IFeesService
             .Distinct()
             .ToList();
 
+        await using var transaction = _database.Database.CurrentTransaction is null
+            ? await _database.Database.BeginTransactionAsync(cancellationToken) : null;
+        foreach (var id in studentIds.Order())
+            await StudentLedgerLock.AcquireAsync(_database, tenantId, id, cancellationToken);
+
         var structures = await _database.FeeStructures
             .AsNoTracking()
             .Where(x =>
@@ -709,6 +714,7 @@ public sealed class FeesService : IFeesService
             .Where(x => x.TenantId == tenantId && studentIds.Contains(x.Id) && x.IsActive)
             .Select(x => x.Id)
             .ToListAsync(cancellationToken)).ToHashSet();
+        activeStudentIds.ExceptWith(await GetWithdrawnForTermAsync(tenantId, structure.AcademicTermId, studentIds.ToArray(), cancellationToken));
         var chargesByKey = generatedCharges
             .GroupBy(x => (x.StudentId, FeeStructureLineId: x.FeeStructureLineId!.Value))
             .ToDictionary(x => x.Key, x => x.OrderByDescending(v => v.IsActive).First());
@@ -807,6 +813,7 @@ public sealed class FeesService : IFeesService
         }
 
         await _database.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         return new GenerateChargesResult(
             structure.Id, selectedTargetIds.Count, created, total, retained,
             reactivated, deactivated, protectedCharges.Count, protectedCharges);
@@ -900,6 +907,9 @@ public sealed class FeesService : IFeesService
                 "Student was not found.");
         }
 
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await StudentLedgerLock.AcquireAsync(_database, tenantId, studentId, cancellationToken);
+        await EnsureBillingOpenAsync(tenantId, studentId, request.AcademicTermId, cancellationToken);
         var feeItem =
             await _database.FeeItems
                 .SingleOrDefaultAsync(
@@ -928,6 +938,8 @@ public sealed class FeesService : IFeesService
 
         await _database.SaveChangesAsync(
             cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
 
         return ToChargeResult(
             charge,
@@ -1012,6 +1024,9 @@ public sealed class FeesService : IFeesService
             ?? throw new InvalidOperationException("Optional fee component was not found.");
         if (!await _database.Students.AnyAsync(x => x.TenantId == tenantId && x.Id == studentId && x.IsActive, cancellationToken))
             throw new InvalidOperationException("Only active students can receive optional charges.");
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await StudentLedgerLock.AcquireAsync(_database, tenantId, studentId, cancellationToken);
+        await EnsureBillingOpenAsync(tenantId, studentId, request.AcademicTermId, cancellationToken);
         var assigned = await _database.FeeStructureStudentAssignments.AnyAsync(x =>
             x.TenantId == tenantId && x.FeeStructureId == line.FeeStructureId && x.StudentId == studentId, cancellationToken);
         if (!assigned) throw new InvalidOperationException("Student is not explicitly assigned to this fee structure.");
@@ -1030,11 +1045,13 @@ public sealed class FeesService : IFeesService
             existing.UpdateAmount(request.Amount);
             existing.Reactivate();
             await _database.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return ToChargeResult(existing, line.FeeItem.Name, line.FeeStructure.Name);
         }
         var charge = new StudentFeeCharge(tenantId, studentId, sessionId, request.AcademicTermId, line.FeeItemId, line.FeeStructureId, line.Id, line.FeeItem.Name, request.Amount);
         _database.StudentFeeCharges.Add(charge);
         await _database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return ToChargeResult(charge, line.FeeItem.Name, line.FeeStructure.Name);
     }
 
@@ -1408,6 +1425,8 @@ public sealed class FeesService : IFeesService
                 throw new InvalidOperationException("This payment request key is already in use for a different payment.");
             return await BuildPaymentReceiptAsync(existing, cancellationToken);
         }
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await StudentLedgerLock.AcquireAsync(_database, tenantId, studentId, cancellationToken);
         if (await FindReplayAsync() is { } replay) return replay;
 
         var sessionId =
@@ -1513,6 +1532,7 @@ public sealed class FeesService : IFeesService
             if (await FindReplayAsync() is { } concurrentReplay) return concurrentReplay;
             throw;
         }
+        await transaction.CommitAsync(cancellationToken);
         return await BuildPaymentReceiptAsync(payment, cancellationToken);
     }
 
@@ -1575,7 +1595,7 @@ public sealed class FeesService : IFeesService
     public async Task ReversePaymentAsync(
         Guid paymentId,
         ReverseFeePaymentRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? actorId = null)
     {
         var payment = await _database.FeePayments
             .AsNoTracking()
@@ -1584,17 +1604,20 @@ public sealed class FeesService : IFeesService
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new InvalidOperationException("Payment was not found.");
 
-        await VoidPaymentAsync(payment.StudentId, paymentId, request, cancellationToken);
+        await VoidPaymentAsync(payment.StudentId, paymentId, request, cancellationToken, actorId);
     }
 
     public async Task VoidPaymentAsync(
         Guid studentId,
         Guid paymentId,
         ReverseFeePaymentRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? actorId = null)
     {
         var tenantId =
             _tenantContext.TenantId;
+
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await StudentLedgerLock.AcquireAsync(_database, tenantId, studentId, cancellationToken);
 
         var payment =
             await _database.FeePayments
@@ -1616,7 +1639,6 @@ public sealed class FeesService : IFeesService
                 "Payment has already been reversed.");
         }
 
-        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
         try
         {
             foreach (var allocation in payment.Allocations)
@@ -1625,6 +1647,10 @@ public sealed class FeesService : IFeesService
             }
 
             payment.Reverse(request.Reason);
+            _database.AuditLogs.Add(new AuditLog(tenantId, actorId, "finance.payment.voided", nameof(FeePayment), payment.Id,
+                JsonSerializer.Serialize(new { IsReversed = false, payment.Amount, payment.ReceiptNumber }),
+                JsonSerializer.Serialize(new { IsReversed = true, request.Reason, studentId, payment.Amount, payment.ReceiptNumber,
+                    Allocations = payment.Allocations.Select(x => new { x.StudentFeeChargeId, x.Amount }).ToArray() })));
             await _database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -2037,6 +2063,18 @@ public sealed class FeesService : IFeesService
             debitAdjustments,
             creditAdjustments,
             classSummaries);
+    }
+
+    private async Task<HashSet<Guid>> GetWithdrawnForTermAsync(Guid tenantId, Guid termId, Guid[] ids, CancellationToken ct)
+    {
+        var start = await _database.AcademicTerms.Where(x => x.Id == termId && x.TenantId == tenantId).Select(x => x.StartDate).SingleAsync(ct);
+        return await StudentBillingLifecycle.WithdrawnAsync(_database, tenantId, ids, StudentBillingLifecycle.BillingDate(start), ct);
+    }
+
+    private async Task EnsureBillingOpenAsync(Guid tenantId, Guid studentId, Guid termId, CancellationToken ct)
+    {
+        if ((await GetWithdrawnForTermAsync(tenantId, termId, [studentId], ct)).Contains(studentId))
+            throw new InvalidOperationException("Billing is blocked by the student's effective withdrawal.");
     }
 
     private async Task<Guid> GetCurrentSessionIdAsync(

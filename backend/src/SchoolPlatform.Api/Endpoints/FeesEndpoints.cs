@@ -372,7 +372,7 @@ public static class FeesEndpoints
                     await service.ReversePaymentAsync(
                         paymentId,
                         request,
-                        cancellationToken);
+                        cancellationToken, currentUser.UserId);
 
                     return Results.Ok(
                         new
@@ -412,7 +412,7 @@ public static class FeesEndpoints
                         studentId,
                         paymentId,
                         request,
-                        cancellationToken);
+                        cancellationToken, currentUser.UserId);
                     return Results.Ok(new { success = true });
                 }
                 catch (Exception exception)

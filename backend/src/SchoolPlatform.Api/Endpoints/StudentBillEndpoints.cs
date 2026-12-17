@@ -1,3 +1,4 @@
+using SchoolPlatform.Infrastructure.Fees;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -28,8 +29,7 @@ public static class StudentBillEndpoints
             var tid = tenant.TenantId;
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
             // Serialize confirmations for the same student before checking the issued snapshot.
-            if (db.Database.IsNpgsql())
-                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM students WHERE \"Id\" = {studentId} AND \"TenantId\" = {tid} FOR UPDATE", ct);
+            await StudentLedgerLock.AcquireAsync(db, tid, studentId, ct);
             BillPreview preview;
             try { preview = await Snapshot(db, tenant.TenantId, fees, studentId, request.AcademicTermId, ct); }
             catch (InvalidOperationException) { return Results.NotFound(); }

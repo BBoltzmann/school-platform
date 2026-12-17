@@ -1,3 +1,4 @@
+using SchoolPlatform.Infrastructure.Fees;
 using System.Data;
 using System.Security.Cryptography;
 using System.Text;
@@ -32,6 +33,8 @@ public static class ClassTuitionEndpoints
             var students = await db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tenantId && x.AcademicSessionId == term.AcademicSessionId &&
                 x.ClassGroupId == group.Id && x.IsActive && x.EnrollmentDate <= term.EndDate && x.Student.TenantId == tenantId && x.Student.IsActive)
                 .Select(x => x.StudentId).Distinct().ToListAsync(ct);
+            var withdrawn = await StudentBillingLifecycle.WithdrawnAsync(db, tenantId, students.ToArray(), StudentBillingLifecycle.BillingDate(term.StartDate), ct);
+            students.RemoveAll(withdrawn.Contains);
             var structureId = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"class-tuition:{tenantId:N}:{term.Id:N}:{group.Id:N}")).AsSpan(0, 16));
             var structure = await db.FeeStructures.Include(x => x.Lines).SingleOrDefaultAsync(x => x.TenantId == tenantId && x.Id == structureId, ct);
             if (structure is not null && (!structure.IsActive || structure.Lines.Count != 1 ||
