@@ -56,7 +56,7 @@ jobs:
         if: always()
         run: |
           if [ -s /tmp/school-api-benchmarks.md ]; then
-            { echo '### Synthetic PostgreSQL 17 authenticated API benchmark'; echo '| Students | API | First (ms) | Warm median (ms) | Warm p95 (ms) | Errors |'; echo '|---:|---|---:|---:|---:|---:|'; cat /tmp/school-api-benchmarks.md; } >> "$GITHUB_STEP_SUMMARY"
+            { echo '### Synthetic PostgreSQL 17 authenticated API benchmark'; cat /tmp/school-api-benchmarks.md; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v4
         if: always()

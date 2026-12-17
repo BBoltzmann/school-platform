@@ -29,7 +29,10 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
         var level = new AcademicLevel(tenant.Id,"Benchmark level","Secondary",1);
         var item = new FeeItem(tenant.Id,"Benchmark tuition","BENCH",null);
         var classes = Enumerable.Range(1,250).Select(i=>new ClassGroup(tenant.Id,campus.Id,level.Id,$"Benchmark class {i:D3}")).ToArray();
-        db.AddRange(session,term,level,item);
+        var subject = new Subject(tenant.Id,"Synthetic mathematics","BENCH-MATH","Core");
+        db.AddRange(session,term,level,item,subject);
+        db.AddRange(classes.Select(x=>new ClassSubject(tenant.Id,x.Id,subject.Id)));
+        client.Timeout = TimeSpan.FromSeconds(12);
         db.AddRange(classes);
         await db.SaveChangesAsync();
         using var login = await client.PostAsJsonAsync("/api/auth/login",new LoginRequest(AuthenticationFactory.AdminEmail,
@@ -39,7 +42,11 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",auth!.AccessToken);
         Guid selected = Guid.Empty;
         var seeded = 0;
-        var evidence = new List<string>();
+        var evidence = new List<string> {
+            "| Students | Endpoint | First ms | Warm median ms | Warm p95 ms | Errors |",
+            "|---:|---|---:|---:|---:|---|"
+        };
+        var failures = new List<string>();
         foreach (var size in new[] { 1000, 5000, 10000 })
         {
             while (seeded < size)
@@ -63,24 +70,40 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
                 ("student account",$"/api/fees/students/{selected}/account?academicTermId={term.Id}"),
                 ("finance overview",$"/api/fees/overview?academicSessionId={session.Id}&academicTermId={term.Id}"),
                 ("outstanding",$"/api/fees/outstanding?academicTermId={term.Id}"), ("inventory setup","/api/inventory/setup"),
+                ("gradebook",$"/api/assessments/gradebook?academicTermId={term.Id}&classGroupId={classes[0].Id}&subjectId={subject.Id}"),
+                ("timetable readiness",$"/api/timetable/readiness?academicTermId={term.Id}"),
                 ("report data",$"/api/students/{selected}/report-preview?academicTermId={term.Id}"),
             })
             {
+                double? first = null;
                 var samples = new List<double>();
+                var errors = new List<string>();
                 for (var i = 0; i <= 20; i++)
                 {
                     var clock = Stopwatch.StartNew();
-                    using var response = await client.GetAsync(path);
-                    Assert.True(response.IsSuccessStatusCode,$"{size} {name}: {response.StatusCode} {await response.Content.ReadAsStringAsync()}");
-                    samples.Add(clock.Elapsed.TotalMilliseconds);
+                    try
+                    {
+                        using var response = await client.GetAsync(path);
+                        if (!response.IsSuccessStatusCode) { errors.Add($"HTTP {(int)response.StatusCode}"); break; }
+                        if (i == 0) first = clock.Elapsed.TotalMilliseconds;
+                        else samples.Add(clock.Elapsed.TotalMilliseconds);
+                    }
+                    catch (OperationCanceledException) { errors.Add("timeout"); break; }
+                    catch (HttpRequestException) { errors.Add("transport error"); break; }
                 }
-                var warm = samples.Skip(1).Order().ToArray();
-                var row = string.Create(CultureInfo.InvariantCulture,$"| {size} | {name} | {samples[0]:F1} | {(warm[9]+warm[10])/2:F1} | {warm[18]:F1} | 0 | ");
+                var warm = samples.Order().ToArray();
+                string Format(double? value) => value?.ToString("F1",CultureInfo.InvariantCulture) ?? "—";
+                var median = warm.Length == 0 ? (double?)null : (warm[(warm.Length-1)/2]+warm[warm.Length/2])/2;
+                var p95 = warm.Length == 0 ? (double?)null : warm[(int)Math.Ceiling(warm.Length*.95)-1];
+                var error = errors.Count == 0 ? "0" : $"{string.Join(", ",errors)} ({warm.Length}/20 warm samples)";
+                if (errors.Count != 0) failures.Add($"{size} {name}: {error}");
+                var row = $"| {size} | {name} | {Format(first)} | {Format(median)} | {Format(p95)} | {error} |";
                 output.WriteLine(row);
                 evidence.Add(row);
             }
         }
         if (Environment.GetEnvironmentVariable("SCHOOL_BENCHMARK_OUTPUT") is { Length: > 0 } file)
             await File.WriteAllLinesAsync(file,evidence);
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine,failures));
     }
 }

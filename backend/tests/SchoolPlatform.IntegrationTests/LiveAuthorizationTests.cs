@@ -65,6 +65,16 @@ public sealed class LiveAuthorizationTests
             (HttpMethod.Post, "/api/academics/campuses", new { name = "Synthetic campus" }),
             (HttpMethod.Get, $"/api/timetable/generated/{id}", null),
             (HttpMethod.Delete, $"/api/teaching-assignments/{id}", null),
+            (HttpMethod.Patch, $"/api/admissions/{id}/review", null),
+            (HttpMethod.Post, $"/api/admissions/{id}/reject", new { notes = "Synthetic denied decision" }),
+            (HttpMethod.Post, $"/api/admissions/{id}/approve", new { admissionNumber = "DENIED", classGroupId = id, enrollmentDate = "2026-01-02" }),
+            (HttpMethod.Get, "/api/guardians", null),
+            (HttpMethod.Post, $"/api/students/{id}/guardians/link", new { guardianId = id, relationship = "Other" }),
+            (HttpMethod.Get, $"/api/students/{id}/billing-lifecycle", null),
+            (HttpMethod.Post, $"/api/students/{id}/billing-lifecycle", new { effectiveDate = "2026-01-02", withdrawn = true, reason = "Synthetic denial" }),
+            (HttpMethod.Post, "/api/timetable/generate", new { academicTermId = id }),
+            (HttpMethod.Post, "/api/inventory/movements", new { inventoryItemVariantId = id, type = "StockIn", quantity = 2, toLocationId = id }),
+            (HttpMethod.Get, $"/api/reports/classes/{id}/roster?academicTermId={id}", null),
             (HttpMethod.Get, "/api/platform-admin/schools", null),
         ];
         async Task Verify(HttpStatusCode expected)
