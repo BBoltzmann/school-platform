@@ -669,4 +669,81 @@ test("concurrent payment and bill confirmation leave one receipt and consistent 
   expect(after.payments).toHaveLength(before.payments.length+1);
   expect(after.totalCharges).toBe(before.totalCharges);
   expect(after.outstandingBalance).toBeCloseTo(Math.max(0,before.outstandingBalance-5),2);
+
+  await test.step("create, review and convert an applicant using the admissions UI", async()=>{
+    await page.goto(`/app/${slug}/admissions`);
+    await page.getByRole("button",{name:"New Application"}).click();
+    const form=page.getByRole("dialog");
+    await form.getByLabel("First Name").fill("Synthetic");
+    await form.getByLabel("Last Name").fill("ReleaseApplicant");
+    await form.getByLabel("Date of Birth").fill("2013-01-01");
+    await form.getByLabel("Name of Guardian").fill("Synthetic Parent");
+    await form.getByLabel("Telephone Number",{exact:false}).first().fill("08000000077");
+    await form.getByLabel("Occupation").fill("Synthetic occupation");
+    await form.getByLabel("Home Address").fill("Synthetic address");
+    const created=page.waitForResponse(r=>r.url().endsWith("/api/admissions") && r.request().method()==="POST");
+    await form.getByRole("button",{name:"Submit Application"}).click();
+    const creation=await created;
+    expect(creation.ok(),await creation.text()).toBeTruthy();
+    const applicant=await creation.json();
+    await page.getByRole("link",{name:"Synthetic ReleaseApplicant"}).click();
+    await page.getByRole("button",{name:"Review",exact:true}).click();
+    await expect(page.getByText("Under Review",{exact:true}).first()).toBeVisible();
+    await page.getByRole("button",{name:"Approve",exact:true}).click();
+    const approval=page.getByRole("dialog");
+    await approval.getByRole("textbox",{name:"Admission Number"}).fill("SYN-RELEASE-001");
+    await approval.getByRole("combobox",{name:"Class"}).selectOption({label:"Finance JSS 1"});
+    await approval.getByLabel("Enrolment Date").fill("2026-04-02");
+    const converted=page.waitForResponse(r=>r.url().endsWith(`/api/admissions/${applicant.id}/approve`) && r.request().method()==="POST");
+    await approval.getByRole("button",{name:"Approve & Create Student"}).click();
+    const reply=await converted;
+    expect(reply.ok(),await reply.text()).toBeTruthy();
+    const result=await reply.json();
+    expect(result.approvedStudentId).toBeTruthy();
+    const student=await (await page.request.get(`/api/students/${result.approvedStudentId}`)).json();
+    expect(student.admissionNumber).toBe("SYN-RELEASE-001");
+    expect(student.enrollments).toHaveLength(1);
+    expect(student.enrollments[0].classGroupName).toBe("Finance JSS 1");
+    expect((await page.request.post(`/api/admissions/${applicant.id}/approve`,{data:{
+      admissionNumber:"SYN-RELEASE-DUPLICATE",classGroupId:student.enrollments[0].classGroupId,enrollmentDate:"2026-04-02",
+    }})).status()).toBe(400);
+  });
+
+  await test.step("receive and distribute synthetic inventory using the stock UI", async()=>{
+    async function create(path:string,data:object) {
+      const response=await page.request.post(`/api/inventory/${path}`,{data});
+      expect(response.ok(),await response.text()).toBeTruthy();
+      return response.json();
+    }
+    const category=await create("categories",{name:"Synthetic workbooks"});
+    const location=await create("locations",{name:"Synthetic store"});
+    await create("items",{categoryId:category.id,name:"Synthetic handbook",unit:"each",trackVariants:false,defaultVariantName:"Standard",reorderLevel:2});
+    await page.goto(`/app/${slug}/inventory`);
+    await page.getByRole("button",{name:"Stock Movement",exact:true}).click();
+    const movement=page.locator("section").filter({has:page.getByRole("button",{name:"Save Movement"})});
+    const submit=async()=>{
+      const response=page.waitForResponse(r=>r.url().endsWith("/api/inventory/movements") && r.request().method()==="POST");
+      await movement.getByRole("button",{name:"Save Movement"}).click();
+      return response;
+    };
+    await movement.getByLabel("Movement Type").selectOption("StockIn");
+    await movement.getByLabel("To Location").selectOption(location.id);
+    await movement.getByLabel("Quantity").fill("10");
+    const received=await submit();
+    expect(received.ok(),await received.text()).toBeTruthy();
+    await movement.getByLabel("Movement Type").selectOption("Issue");
+    await movement.getByLabel("From Location").selectOption(location.id);
+    await movement.getByLabel("Recipient",{exact:true}).selectOption(fixture.students.ada.id);
+    await movement.getByLabel("Quantity").fill("7");
+    const issued=await submit();
+    expect(issued.ok(),await issued.text()).toBeTruthy();
+    await movement.getByLabel("Quantity").fill("4");
+    expect((await submit()).status()).toBe(400);
+    const stored=await (await page.request.get("/api/inventory/setup")).json();
+    expect(stored.recentTransactions.length).toBe(2);
+    await page.getByRole("button",{name:"History",exact:true}).click();
+    await expect(page.getByText("Inventory History",{exact:true})).toBeVisible();
+    const item=stored.items.find((x:{name:string})=>x.name==="Synthetic handbook");
+    expect(item.variants[0].totalQuantity).toBe(3);
+  });
 });

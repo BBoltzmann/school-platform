@@ -1073,6 +1073,8 @@ public sealed class FeesService : IFeesService
             _ => throw new InvalidOperationException("Unsupported charge correction.")
         };
         var tenantId = _tenantContext.TenantId;
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await StudentLedgerLock.AcquireAsync(_database, tenantId, studentId, cancellationToken);
         var charge = await _database.StudentFeeCharges.Include(x => x.FeeItem)
             .SingleOrDefaultAsync(x => x.TenantId == tenantId && x.StudentId == studentId && x.Id == chargeId && x.IsActive, cancellationToken)
             ?? throw new InvalidOperationException("Active charge was not found for this student.");
@@ -1104,6 +1106,7 @@ public sealed class FeesService : IFeesService
         {
             throw new InvalidOperationException("The charge or its payments changed. Reload the account before correcting it.");
         }
+        await transaction.CommitAsync(cancellationToken);
         return ToChargeResult(charge, charge.FeeItem.Name, null);
     }
 

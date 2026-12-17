@@ -27,6 +27,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=finance_test;Password=disposable-test-only
+      SCHOOL_BENCHMARK_OUTPUT: /tmp/school-api-benchmarks.md
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -51,6 +52,18 @@ jobs:
               with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
                   summary.write(message + '\n\n')
           PY
+      - name: Publish PostgreSQL API benchmark
+        if: always()
+        run: |
+          if [ -s /tmp/school-api-benchmarks.md ]; then
+            { echo '### Synthetic PostgreSQL 17 authenticated API benchmark'; echo '| Students | API | First (ms) | Warm median (ms) | Warm p95 (ms) | Errors |'; echo '|---:|---|---:|---:|---:|---:|'; cat /tmp/school-api-benchmarks.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-school-api-benchmarks
+          path: /tmp/school-api-benchmarks.md
+
 
   build:
     name: Production frontend build

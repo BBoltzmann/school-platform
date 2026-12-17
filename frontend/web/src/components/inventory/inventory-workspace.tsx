@@ -1949,6 +1949,7 @@ function MovementPanel({
           </Label>
 
           <select
+            aria-label="Inventory Item"
             value={variantId}
             onChange={event =>
               setVariantId(
@@ -1976,6 +1977,7 @@ function MovementPanel({
           </Label>
 
           <select
+            aria-label="Movement Type"
             value={type}
             onChange={event =>
               setType(
@@ -2072,6 +2074,7 @@ function MovementPanel({
               </Label>
 
               <select
+                aria-label="Recipient"
                 value={recipientId}
                 onChange={event =>
                   setRecipientId(
@@ -2408,6 +2411,7 @@ function TextInput({
       <Label>{label}</Label>
 
       <input
+        aria-label={label}
         type={type}
         value={value}
         placeholder={placeholder}
@@ -2443,6 +2447,7 @@ function SelectInput({
       <Label>{label}</Label>
 
       <select
+        aria-label={label}
         value={value}
         onChange={event =>
           onChange(
