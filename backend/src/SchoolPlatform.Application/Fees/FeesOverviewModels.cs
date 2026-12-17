@@ -26,7 +26,11 @@ public sealed record FeesOverviewResult(
     decimal UnallocatedCashApplied = 0m,
     decimal TotalDiscounts = 0m,
     decimal DebitAdjustments = 0m,
-    decimal CreditAdjustments = 0m);
+    decimal CreditAdjustments = 0m,
+    IReadOnlyCollection<ClassFeeSummaryResult>? ClassSummaries = null);
+
+public sealed record ClassFeeSummaryResult(Guid? ClassGroupId, string ClassName,
+    decimal TotalBilled, decimal TotalCollected, decimal TotalOutstanding);
 
 public sealed record RecentFeePaymentResult(
     Guid PaymentId,

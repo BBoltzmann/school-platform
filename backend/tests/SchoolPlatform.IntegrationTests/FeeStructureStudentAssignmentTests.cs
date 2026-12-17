@@ -708,6 +708,30 @@ public sealed class FeeStructureStudentAssignmentTests
         Assert.Equal(25m, Assert.Single(await service.GetOutstandingAsync(term.Id)).OutstandingBalance);
         Assert.Equal(25m, (await service.GetOverviewAsync(session.Id, term.Id)).TotalOutstanding);
 
+        var secondClass = new ClassGroup(tenant.Id, campus.Id, level.Id, "JSS 2");
+        var third = NewStudent(tenant.Id, "CORRECT-03", "Third");
+        var thirdPlacement = new StudentEnrollment(tenant.Id, third.Id, session.Id, level.Id, secondClass.Id, new(2027, 9, 1), true);
+        var thirdCharge = new StudentFeeCharge(tenant.Id, third.Id, session.Id, term.Id, item.Id, null, null, "Tuition", 100m);
+        database.AddRange(secondClass, third, thirdPlacement, thirdCharge);
+        database.StudentFeeAdjustments.Add(new StudentFeeAdjustment(tenant.Id, third.Id, session.Id, term.Id,
+            FinancialAdjustmentType.ManualCredit, 10m, "Credit", "Synthetic credit", null));
+        await database.SaveChangesAsync();
+        await service.RecordPaymentAsync(third.Id, new(term.Id, 35m, "Cash", null, null));
+        thirdPlacement.Deactivate();
+        await database.SaveChangesAsync();
+
+        // Independent fixture arithmetic: class one 25 + 0, class two 100 - 35 - 10 = 55.
+        Assert.Equal(55m, (await service.GetStudentAccountAsync(third.Id, term.Id)).OutstandingBalance);
+        var outstanding = await service.GetOutstandingAsync(term.Id);
+        Assert.Equal(80m, outstanding.Sum(x => x.OutstandingBalance));
+        var overview = await service.GetOverviewAsync(session.Id, term.Id);
+        Assert.Equal(80m, overview.TotalOutstanding);
+        Assert.Equal(100m, overview.TotalBilled);
+        Assert.Equal(35m, overview.TotalCollected);
+        Assert.Collection(overview.ClassSummaries!,
+            row => Assert.Equal(new ClassFeeSummaryResult(group.Id, "JSS 1", 0m, 0m, 25m), row),
+            row => Assert.Equal(new ClassFeeSummaryResult(secondClass.Id, "JSS 2", 100m, 35m, 55m), row));
+
     }
 
     [PostgresTimetableFact]

@@ -111,6 +111,7 @@ export type FeesOverview = {
   topOutstanding: OutstandingStudent[];
   recentPayments: RecentFeePayment[];
   /** Absent on older API deployments; absent means unavailable, not zero. */
+  classSummaries?: { classGroupId: string | null; className: string; totalBilled: number; totalCollected: number; totalOutstanding: number }[];
   collectionsByFeeItem?: FeeItemCollection[];
   /** Additive net-accounting breakdown; unavailable on pre-upgrade APIs. */
   netPayable?: number;

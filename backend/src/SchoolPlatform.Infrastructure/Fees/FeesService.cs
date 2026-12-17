@@ -1986,6 +1986,30 @@ public sealed class FeesService : IFeesService
                 })
                 .ToList();
 
+        // Historical terms are attributed to the latest placement recorded by the
+        // end of that term, including placements that are no longer active.
+        var termEnd = await _database.AcademicTerms.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.Id == academicTermId)
+            .Select(x => x.EndDate).SingleAsync(cancellationToken);
+        var classAccountIds = balancesByStudent.Select(x => x.StudentId)
+            .Union(activePayments.Select(x => x.StudentId)).ToArray();
+        var placements = await _database.StudentEnrollments.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AcademicSessionId == academicSessionId &&
+                classAccountIds.Contains(x.StudentId) && x.EnrollmentDate <= termEnd)
+            .OrderByDescending(x => x.EnrollmentDate).ThenByDescending(x => x.IsCurrent).ThenBy(x => x.Id)
+            .Select(x => new { x.StudentId, x.ClassGroupId, Name = x.ClassGroup.Name })
+            .ToListAsync(cancellationToken);
+        var placementByStudent = placements.GroupBy(x => x.StudentId).ToDictionary(x => x.Key, x => x.First());
+        var financeByStudent = balancesByStudent.ToDictionary(x => x.StudentId);
+        var cashByStudent = activePayments.GroupBy(x => x.StudentId).ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
+        var classSummaries = classAccountIds.GroupBy(id => placementByStudent.GetValueOrDefault(id)?.ClassGroupId)
+            .Select(group => new ClassFeeSummaryResult(group.Key,
+                placementByStudent.GetValueOrDefault(group.First())?.Name ?? "Unassigned",
+                group.Sum(id => financeByStudent.GetValueOrDefault(id)?.Total ?? 0m),
+                group.Sum(id => cashByStudent.GetValueOrDefault(id)),
+                group.Sum(id => Math.Max(financeByStudent.GetValueOrDefault(id)?.Balance ?? 0m, 0m))))
+            .OrderBy(x => x.ClassName).ThenBy(x => x.ClassGroupId).ToList();
+
         return new FeesOverviewResult(
             academicSessionId,
             academicTermId,
@@ -2005,7 +2029,8 @@ public sealed class FeesService : IFeesService
             unallocatedCashApplied,
             totalDiscounts,
             debitAdjustments,
-            creditAdjustments);
+            creditAdjustments,
+            classSummaries);
     }
 
     private async Task<Guid> GetCurrentSessionIdAsync(
