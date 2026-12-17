@@ -638,6 +638,35 @@ public sealed class FeeStructureStudentAssignmentTests
         Assert.Equal(2, account.Payments.Count);
         Assert.All(account.Payments, payment => Assert.True(payment.IsReversed));
         Assert.All(account.Payments, payment => Assert.Single(payment.Allocations!));
+
+        var freshCharge = new StudentFeeCharge(tenant.Id, student.Id, session.Id, term.Id, item.Id, null, null, "New tuition", 100m);
+        database.Add(freshCharge);
+        await database.SaveChangesAsync();
+        var concurrentRequest = new RecordFeePaymentRequest(term.Id, 40m, "Cash", null, null, Guid.NewGuid());
+        async Task<FeePaymentResult> SubmitAsync()
+        {
+            using var requestScope = factory.Services.CreateScope();
+            var requestDb = requestScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            return await new FeesService(requestDb, new FixedTenantContext(tenant.Id)).RecordPaymentAsync(student.Id, concurrentRequest);
+        }
+        var results = await Task.WhenAll(SubmitAsync(), SubmitAsync());
+        Assert.Equal(results[0].Id, results[1].Id);
+        Assert.Equal(40m, Assert.Single(results[1].Allocations!).AmountAllocated);
+        Assert.Equal(1, await database.FeePaymentAllocations.CountAsync(x => x.StudentFeeChargeId == freshCharge.Id));
+        Assert.Equal(1, await database.AuditLogs.CountAsync(x => x.EntityId == results[0].Id && x.Action == "finance.payment.recorded"));
+
+        using var failureScope = factory.Services.CreateScope();
+        var failureDb = failureScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var failureService = new FeesService(failureDb, new FixedTenantContext(tenant.Id));
+        var failureKey = Guid.NewGuid();
+        // PostgreSQL rejects an overlong note during persistence, after allocation is prepared.
+        await Assert.ThrowsAsync<DbUpdateException>(() => failureService.RecordPaymentAsync(student.Id,
+            new(term.Id, 10m, "Cash", null, new string('x', 501), failureKey)));
+        Assert.False(await database.FeePayments.AnyAsync(x => x.ReceiptNumber == $"RCPT-R-{failureKey:N}"));
+        Assert.Equal(1, await database.FeePaymentAllocations.CountAsync(x => x.StudentFeeChargeId == freshCharge.Id));
+        Assert.Equal(40m, await database.StudentFeeCharges.Where(x => x.Id == freshCharge.Id).Select(x => x.AmountPaid).SingleAsync());
+        var paymentAudit = await database.AuditLogs.Where(x => x.TenantId == tenant.Id && x.Action == "finance.payment.recorded").Select(x => x.NewValuesJson).ToListAsync();
+        Assert.DoesNotContain(paymentAudit, json => json?.Contains($"RCPT-R-{failureKey:N}") == true);
     }
 
     [PostgresTimetableFact]

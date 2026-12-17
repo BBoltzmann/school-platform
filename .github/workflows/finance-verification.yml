@@ -32,7 +32,21 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet test backend/SchoolPlatform.sln -m:1 --logger 'console;verbosity=normal'
+      - run: dotnet test backend/SchoolPlatform.sln -m:1 --logger 'console;verbosity=normal' --logger trx
+      - name: Publish backend test totals
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+          for path in sorted(Path('backend/tests').glob('*/TestResults/*.trx')):
+              counts = ET.parse(path).find('.//{*}Counters').attrib
+              message = f"{path.parent.parent.name}: {counts['passed']} passed, {counts['failed']} failed, {counts['notExecuted']} not executed"
+              print(f"::notice title=Backend test totals::{message}")
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                  summary.write(message + '\n\n')
+          PY
 
   build:
     name: Production frontend build
