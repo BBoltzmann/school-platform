@@ -728,6 +728,20 @@ public sealed class FeeStructureStudentAssignmentTests
             try { await writer.UpdateOptionalFeeChargeAsync(second.Id, contested.Id, new(amount,"Synthetic correction race","Adjust",100m), actor); return true; }
             catch (InvalidOperationException e) when (e.Message.Contains("Reload the account")) { return false; }
         }
+        await database.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE audit_logs ADD CONSTRAINT fixture_reject_charge_correction CHECK ("Action" <> 'finance.charge.adjusted') NOT VALID;
+            """);
+        using (var failingScope = factory.Services.CreateScope())
+        {
+            var writeDb = failingScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            var writer = new FeesService(writeDb, new FixedTenantContext(tenant.Id));
+            await Assert.ThrowsAsync<DbUpdateException>(()=>writer.UpdateOptionalFeeChargeAsync(second.Id,contested.Id,
+                new(60m,"Synthetic forced audit failure","Adjust",100m),actors[0]));
+        }
+        Assert.Equal(100m,await database.StudentFeeCharges.AsNoTracking().Where(x=>x.Id==contested.Id).Select(x=>x.Amount).SingleAsync());
+        Assert.False(await database.AuditLogs.AnyAsync(x=>x.EntityId==contested.Id));
+        await database.Database.ExecuteSqlRawAsync("ALTER TABLE audit_logs DROP CONSTRAINT fixture_reject_charge_correction");
+
         var outcomes = await Task.WhenAll(Correct(70m, actors[0]), Correct(90m, actors[1]));
         Assert.Single(outcomes.Where(x=>x));
         var saved = await database.StudentFeeCharges.AsNoTracking().SingleAsync(x=>x.Id==contested.Id);
