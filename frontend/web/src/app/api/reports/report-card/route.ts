@@ -30,9 +30,14 @@ export async function GET(request: Request) {
     if (report.studentId !== id || report.academicTermId !== term || (classId && report.classGroupId !== classId))
       return error("Report placement changed. Refresh and try again.",409);
     const previous = report.previousTermId ? await fetchReport(report.previousTermId) : null;
-    cards.push({...toReportCard(report, previous?.ok ? await previous.json() : undefined), classCount:classId ? ids.length : undefined});
+    let classCount = classId ? ids.length : undefined;
+    if (!classId && session.permissions.includes("students.read")) {
+      const roster = await authenticatedBackendFetch(`/api/reports/classes/${report.classGroupId}/roster?academicTermId=${term}`);
+      if (roster?.ok) classCount = (await roster.json() as string[]).length;
+    }
+    cards.push({...toReportCard(report, previous?.ok ? await previous.json() : undefined), classCount});
   }
-  const targetSchool = /antioch royal college/i.test(session.tenantName);
+  const targetSchool = session.tenantSlug === "antioch-college";
   const pdf = await renderReportCards(cards, { logoDataUrl:session.tenantBranding.logoDataUrl,
     schoolName:targetSchool ? "ANTIOCH ROYAL COLLEGE" : session.tenantName, locality:targetSchool ? "IKOTUN" : "" });
   return new Response(new Uint8Array(pdf), { headers: { ...headers, "Content-Type":"application/pdf",
