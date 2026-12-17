@@ -25,6 +25,7 @@ type StudentRow = {
   studentName: string;
   totalWeightedScore: number;
   scores: StudentScore[];
+  isEligible?: boolean;
 };
 
 export type GradebookForExport = {
@@ -131,7 +132,7 @@ export function buildSubjectGradebookXlsx(gradebook: GradebookForExport): Buffer
   if (count > 250 || gradebook.students.length > 20000) {
     throw new Error("The gradebook exceeds Excel export limits.");
   }
-  const totalColumns = 2 + count * 2 + 3;
+  const totalColumns = 2 + count * 2 + 4;
   const lastColumn = columnRef(totalColumns);
   const weightConfigured = Number(gradebook.configuredWeightTotal) === 100;
   // Never infer an exam from its title. A 100%-weighted CA-only sheet is
@@ -142,7 +143,7 @@ export function buildSubjectGradebookXlsx(gradebook: GradebookForExport): Buffer
     headers.push(`${assessment.title} / ${assessment.maximumScore} (raw)`);
     headers.push(`${assessment.title} (${assessment.weightPercentage}% contribution)`);
   }
-  headers.push("Provisional total", "Scores entered", "Ready for review?");
+  headers.push("Provisional total", "Scores entered", "Ready for review?", "Subject selection");
   let completeStudents = 0;
   const rows: string[] = [
     sheetRow(1, [`Subject gradebook — ${gradebook.subjectName}`], 2),
@@ -168,11 +169,12 @@ export function buildSubjectGradebookXlsx(gradebook: GradebookForExport): Buffer
         if (!Number.isFinite(Number(raw)) || Number(assessment.maximumScore) <= 0 || Number(raw) < 0 || Number(raw) > Number(assessment.maximumScore)) validScores = false;
       }
     }
-    const ready = weightConfigured && hasExam && validScores && count > 0 && entered === count;
+    const ready = student.isEligible === true && weightConfigured && hasExam && validScores && count > 0 && entered === count;
     if (ready) completeStudents++;
     values.push(Number(student.totalWeightedScore));
     values.push(`${entered}/${count}`);
     values.push(ready ? "All scores entered" : "Incomplete — do not publish");
+    values.push(student.isEligible === false ? "Historical marks — selection requires review" : student.isEligible === true ? "Eligible" : "Selection not verified");
     rows.push(sheetRow(7 + index, values));
   }
   rows.push(sheetRow(8 + gradebook.students.length, [`Complete student score sets: ${completeStudents}/${gradebook.students.length}`]));

@@ -162,7 +162,7 @@ export function StudentReportPreview({
   }, [load, termId]);
 
   function saveChoice() {
-    router.push(`/app/${encodeURIComponent(tenantSlug)}/assessments/readiness`);
+    router.push(`/app/${encodeURIComponent(tenantSlug)}/students/${encodeURIComponent(id)}#subject-offerings`);
   }
 
   async function correctMark(assessmentId: string, action: "void" | "restore") {
@@ -366,8 +366,8 @@ export function StudentReportPreview({
             labelled Midterm or Final. An approved report and guardian publication remain unavailable.</p>
         </section>
         {report.parallelGroups.length > 0 && <section className="rounded-lg border p-4 print:hidden">
-          <h3 className="font-semibold">Individual parallel-subject selections</h3>
-          <p className="mt-1 text-sm text-muted-foreground">Select only the subject this student actually takes in each timetable group. Existing marks are not altered.</p>
+          <h3 className="font-semibold">Timetable groups and legacy choices</h3>
+          <p className="mt-1 text-sm text-muted-foreground">Timetable groups do not limit individual subjects. Manage each subject independently; existing marks are not altered.</p>
           {report.parallelGroups.map(group => <div key={group.groupId} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
             <span className="min-w-44 text-sm font-medium">{group.groupName}</span>
             <select className="rounded-md border bg-background p-2 text-sm" aria-label={`Subject choice for ${group.groupName}`}
@@ -378,7 +378,7 @@ export function StudentReportPreview({
               {group.options.map(option => <option key={option.subjectId} value={option.subjectId}>{option.subjectName}</option>)}
             </select>
             {report.canManageSubjectChoices && <Button size="sm" variant="outline" disabled={saving}
-              onClick={saveChoice}>Review choice and score evidence</Button>}
+              onClick={saveChoice}>Manage individual subjects</Button>}
             {!group.selectedSubjectId && <span className="text-xs text-amber-700">Needs confirmation</span>}
           </div>)}
         </section>}

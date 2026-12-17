@@ -46,8 +46,8 @@ test("Excel export produces an XLSX ZIP containing numeric scores and explicit i
       { assessmentId: "b", type: "Exam", title: "Exam", maximumScore: 100, weightPercentage: 60 },
     ],
     students: [
-      { admissionNumber: "0001", studentName: "Alice", totalWeightedScore: 82, scores: [{ assessmentId: "a", rawScore: 20, weightedContribution: 40 }, { assessmentId: "b", rawScore: 70, weightedContribution: 42 }] },
-      { admissionNumber: "0002", studentName: "Bob", totalWeightedScore: 20, scores: [{ assessmentId: "a", rawScore: 10, weightedContribution: 20 }, { assessmentId: "b", rawScore: null, weightedContribution: null }] },
+      { admissionNumber: "0001", studentName: "Alice", isEligible: true, totalWeightedScore: 82, scores: [{ assessmentId: "a", rawScore: 20, weightedContribution: 40 }, { assessmentId: "b", rawScore: 70, weightedContribution: 42 }] },
+      { admissionNumber: "0002", studentName: "Bob", isEligible: true, totalWeightedScore: 20, scores: [{ assessmentId: "a", rawScore: 10, weightedContribution: 20 }, { assessmentId: "b", rawScore: null, weightedContribution: null }] },
     ],
   });
   assert.equal(workbook.readUInt32LE(0), 0x04034b50);

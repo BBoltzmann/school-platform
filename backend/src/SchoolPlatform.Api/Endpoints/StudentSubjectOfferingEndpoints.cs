@@ -62,13 +62,14 @@ public static class StudentSubjectOfferingEndpoints
                     var groups = memberships.Where(m => m.SubjectId == x.Id).Select(m => m.ParallelSubjectGroupId).Distinct().ToArray();
                     // An existing group choice is evidence; marks alone are not an assignment.
                     // A missing or conflicting choice stays unknown for authorized review.
-                    bool? takes = groups.Length == 0 ? studentOffered :
+                    bool? takes = change?.Selection == "Include" ? true : change?.Selection == "Exclude" ? false :
+                        groups.Length == 0 ? studentOffered :
                         (term.EndDate < today || archived is not null || groups.Any(g =>
                             choices.Count(c => c.ParallelSubjectGroupId == g && memberships.Any(m =>
                                 m.ParallelSubjectGroupId == g && m.SubjectId == c.SubjectId)) != 1)) ? null :
                         studentOffered && groups.All(g => choices.Any(c => c.ParallelSubjectGroupId == g && c.SubjectId == x.Id));
                     return new { x.Id, x.Name, x.IsActive, inherited, selection = change?.Selection ?? "Inherit", revision = change?.Id,
-                        offered = studentOffered, takes, isParallel = groups.Length > 0, hasMarks = marked.Contains(x.Id) };
+                        offered = takes == true, takes, isParallel = groups.Length > 0, hasMarks = marked.Contains(x.Id) };
                 }) });
         });
 
@@ -95,8 +96,6 @@ public static class StudentSubjectOfferingEndpoints
             if (!await db.AcademicTerms.AnyAsync(x => x.TenantId == tid && x.Id == request.AcademicTermId && x.AcademicSessionId == enrollment.AcademicSessionId && x.IsActive && x.EndDate >= today, ct) ||
                 !await db.Subjects.AnyAsync(x => x.TenantId == tid && x.Id == request.SubjectId && (x.IsActive || request.Selection != "Include"), ct))
                 return Results.BadRequest(new { error = "Select a valid subject and an open term in the student's session." });
-            if (await ParallelSubjects(db, tid, enrollment.AcademicSessionId, enrollment.ClassGroupId).ContainsAsync(request.SubjectId, ct))
-                return Results.Conflict(new { error = "Use the parallel subject choice workflow for this subject." });
             var previous = await db.Set<StudentSubjectOfferingChange>().AsNoTracking().Where(x => x.TenantId == tid && x.EnrollmentId == request.EnrollmentId &&
                 x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == request.AcademicTermId && x.SubjectId == request.SubjectId)
                 .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).FirstOrDefaultAsync(ct);
@@ -116,8 +115,4 @@ public static class StudentSubjectOfferingEndpoints
         });
     }
 
-    private static IQueryable<Guid> ParallelSubjects(SchoolPlatformDbContext db, Guid tid, Guid session, Guid group) =>
-        db.ParallelSubjectGroupMembers.Where(x => x.TenantId == tid && x.ClassSubject.TenantId == tid && x.ParallelSubjectGroup.TenantId == tid &&
-            (x.ParallelSubjectGroup.IsActive || x.ParallelSubjectGroup.IsDraft) && x.ParallelSubjectGroup.AcademicSessionId == session && x.ParallelSubjectGroup.ClassGroupId == group)
-            .Select(x => x.ClassSubject.SubjectId).Distinct();
 }

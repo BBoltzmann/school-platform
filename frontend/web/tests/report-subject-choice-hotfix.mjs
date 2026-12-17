@@ -11,9 +11,9 @@ const migration = read("backend/src/SchoolPlatform.Infrastructure/Persistence/Mi
 const ui = read("frontend/web/src/components/reports/student-report-preview.tsx");
 const snapshot = read("backend/src/SchoolPlatform.Infrastructure/Persistence/Migrations/SchoolPlatformDbContextModelSnapshot.cs");
 
-test("parallel alternatives require persisted per-student choice before inclusion", () => {
+test("parallel members use explicit individual selections before legacy choices", () => {
   assert.match(api, /StudentParallelSubjectChoices/);
-  assert.match(api, /parallelIds\.Contains\(x\.Id\) \|\| selectedIds\.Contains\(x\.Id\)/);
+  assert.match(api, /latestRevisions\.GetValueOrDefault\(x\.Id\) != "Include"/);
   assert.match(api, /hasUnresolvedElectives/);
   assert.match(choices, /AssessmentReadinessService/);
   const eligibility = read("backend/src/SchoolPlatform.Infrastructure/Assessments/AssessmentEligibility.cs");
@@ -36,7 +36,7 @@ test("scores are recoverable, audited, and do not count after being voided", () 
 test("projected A-F grades and subject-specific class averages require complete checkpoint", () => {
   assert.match(api, /weight == checkpointWeight/);
   assert.match(api, /items\.All\(a => classScoresLookup\.ContainsKey/);
-  assert.match(api, /classSelections\.Any/);
+  assert.match(api, /AssessmentEligibility\.Eligible/);
   for (const boundary of ["70m", "60m", "50m", "40m"]) assert.ok(api.includes(boundary));
   assert.match(api, /classAverage\.HasValue/);
 });

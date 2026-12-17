@@ -83,6 +83,7 @@ export type GradebookStudent = {
   studentName: string;
   totalWeightedScore: number;
   scores: GradebookScore[];
+  isEligible?: boolean;
 };
 
 export type AssessmentGradebook = {

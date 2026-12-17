@@ -97,6 +97,31 @@ public sealed class AssessmentEligibilityTests
     }
 
     [PostgresTimetableFact]
+    public async Task ParallelMembersAreIndividuallySelectableWithoutChangingLegacyChoicesOrOtherPupils()
+    {
+        await using var f = await Fixture.Create();
+        var first = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[0].Id);
+        var second = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[1].Id);
+        f.Db.AddRange(new StudentParallelSubjectChoice(f.TenantId, first.StudentId, f.Session.Id, f.Class.Id, f.Group.Id, f.A.Id),
+            new StudentParallelSubjectChoice(f.TenantId, second.StudentId, f.Session.Id, f.Class.Id, f.Group.Id, f.B.Id),
+            new AcademicAssessmentScore(f.TenantId, f.AssessmentA.Id, first.StudentId, 12));
+        await f.Db.SaveChangesAsync();
+        f.Db.Add(new StudentSubjectOfferingChange(f.TenantId, first.Id, f.Class.Id, f.Term.Id, f.B.Id, "Include", f.UserId, "Takes both subjects"));
+        await f.Db.SaveChangesAsync();
+        Assert.Contains((await f.Service.GetScoreSheetAsync(f.AssessmentA.Id)).Students, x => x.StudentId == first.StudentId);
+        Assert.Equal(2, (await f.Service.GetScoreSheetAsync(f.AssessmentB.Id)).Students.Count);
+        f.Db.Add(new StudentSubjectOfferingChange(f.TenantId, first.Id, f.Class.Id, f.Term.Id, f.A.Id, "Exclude", f.UserId, "Individual removal"));
+        await f.Db.SaveChangesAsync();
+        Assert.DoesNotContain((await f.Service.GetScoreSheetAsync(f.AssessmentA.Id)).Students, x => x.StudentId == first.StudentId);
+        Assert.Contains((await f.Service.GetScoreSheetAsync(f.AssessmentB.Id)).Students, x => x.StudentId == first.StudentId);
+        Assert.Contains((await f.Service.GetScoreSheetAsync(f.AssessmentB.Id)).Students, x => x.StudentId == second.StudentId);
+        Assert.Equal(12, (await f.Db.AcademicAssessmentScores.SingleAsync()).RawScore);
+        Assert.Equal(2, await f.Db.StudentParallelSubjectChoices.CountAsync());
+        Assert.Equal(2, await f.Db.ParallelSubjectGroupMembers.CountAsync());
+        Assert.Equal(2, await f.Db.ClassSubjects.CountAsync());
+    }
+
+    [PostgresTimetableFact]
     public async Task ScoreSaveWaitsForConcurrentIndividualRemovalAndDoesNotWriteForRemovedPupil()
     {
         await using var f = await Fixture.Create();
@@ -122,18 +147,19 @@ public sealed class AssessmentEligibilityTests
     }
 
     [Fact]
-    public async Task LegacyScoresRemainVisibleEditableAndDoNotCreateChoices()
+    public async Task LegacyScoresRemainAvailableForReviewWithoutCreatingChoices()
     {
         await using var f = await Fixture.Create();
         var score = new AcademicAssessmentScore(f.TenantId, f.AssessmentA.Id, f.Pupils[0].Id, 12);
         f.Db.Add(score); await f.Db.SaveChangesAsync();
         var sheet = await f.Service.GetScoreSheetAsync(f.AssessmentA.Id);
-        Assert.Equal(f.Pupils[0].Id, Assert.Single(sheet.Students).StudentId);
+        Assert.Empty(sheet.Students);
         Assert.Contains("missing_parallel_choices", sheet.Readiness!.Reasons);
-        var saved = await f.Save(f.AssessmentA.Id, new SaveAssessmentScoreItemRequest(f.Pupils[0].Id, 15));
-        Assert.Equal(15, saved.Students.Single().RawScore);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Save(f.AssessmentA.Id, new SaveAssessmentScoreItemRequest(f.Pupils[0].Id, 15)));
+        var gradebook = await f.Service.GetGradebookAsync(f.Term.Id, f.Class.Id, f.A.Id);
+        Assert.Equal(12, Assert.Single(gradebook.Students).Scores.Single().RawScore);
         Assert.Empty(await f.Db.StudentParallelSubjectChoices.ToListAsync());
-        Assert.Single(await f.Db.AcademicAssessmentScores.ToListAsync());
+        Assert.Equal(12, (await f.Db.AcademicAssessmentScores.SingleAsync()).RawScore);
         Assert.Empty((await f.Service.GetScoreSheetAsync(f.AssessmentB.Id)).Students);
     }
 

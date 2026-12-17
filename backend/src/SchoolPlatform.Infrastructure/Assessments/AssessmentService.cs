@@ -536,6 +536,8 @@ public sealed class AssessmentService : IAssessmentService
                 cancellationToken,
                 includePreviouslyScored: true);
 
+        var eligibleIds = (await AssessmentEligibility.Eligible(_database, tenantId, first.AcademicSessionId,
+            academicTermId, classGroupId, subjectId).Select(x => x.StudentId).ToArrayAsync(cancellationToken)).ToHashSet();
         var assessmentIds =
             assessments
                 .Select(x => x.Id)
@@ -615,7 +617,8 @@ public sealed class AssessmentService : IAssessmentService
                     student.AdmissionNumber,
                     student.Name,
                     Round(total),
-                    cells));
+                    cells,
+                    eligibleIds.Contains(student.Id)));
         }
 
         var configuredWeight =

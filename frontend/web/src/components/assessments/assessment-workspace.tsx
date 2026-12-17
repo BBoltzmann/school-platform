@@ -1193,7 +1193,7 @@ export function AssessmentWorkspace({
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           {readiness.activeStudents === 0 ? "There are no active enrolled students in this class and session." :
             readiness.reasons.includes("missing_parallel_choices") ?
-              `${readiness.unresolvedStudents} student choice(s) need administrator review. Existing marks remain available where no explicit choice overrides them.` :
+              `${readiness.unresolvedStudents} student choice(s) need administrator review. Existing marks are preserved, but unconfirmed subjects cannot be edited.` :
               readiness.reasons.includes("conflicting_choices") ? "Some parallel-subject choices conflict with saved marks. Ask your school administrator to review them." :
               readiness.reasons.includes("parallel_group_draft") ? "This parallel group is a draft. Your school administrator must confirm all student choices before activation." : null}
         </div>
@@ -1519,6 +1519,7 @@ function GradebookPanel({
                 <div className="min-w-0">
                   <h3 className="break-words font-semibold">{student.studentName}</h3>
                   <p className="text-xs text-muted-foreground">{student.admissionNumber}</p>
+                  {student.isEligible === false && <p className="text-xs text-amber-700">Historical marks — subject selection requires review</p>}
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="text-xl font-bold tabular-nums">{formatNumber(student.totalWeightedScore)}</p>
@@ -1617,6 +1618,7 @@ function GradebookPanel({
                         student.admissionNumber
                       }
                     </div>
+                    {student.isEligible === false && <div className="text-xs text-amber-700">Historical marks — selection requires review</div>}
                   </td>
 
                   {gradebook.assessments.map(

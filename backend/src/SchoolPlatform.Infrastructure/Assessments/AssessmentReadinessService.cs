@@ -33,7 +33,17 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
             x.AcademicSessionId == term.AcademicSessionId && x.AcademicTermId == termId &&
             x.ClassGroupId == classId && x.SubjectId == subjectId && x.IsActive).Select(x => new { x.WeightPercentage, x.Type }).ToListAsync(ct);
         var groups = (await GroupsAsync(termId, classId, ct)).Where(g => g.Alternatives.Any(a => a.SubjectId == subjectId)).ToArray();
-        var unresolved = groups.SelectMany(g => g.Students.Where(s => s.CurrentSubjectId == null || s.State == "conflicting_choice"))
+        var enrollments = await AssessmentEligibility.ActiveEnrollments(db, tid, term.AcademicSessionId, classId)
+            .Select(x => new { x.Id, x.StudentId }).ToArrayAsync(ct);
+        var changes = await db.Set<StudentSubjectOfferingChange>().AsNoTracking().Where(x => x.TenantId == tid &&
+            x.ClassGroupId == classId && x.AcademicTermId == termId && x.SubjectId == subjectId)
+            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+            .Select(x => new { x.EnrollmentId, x.Selection }).ToArrayAsync(ct);
+        var decisions = changes.GroupBy(x => x.EnrollmentId).ToDictionary(x => x.Key, x => x.First().Selection);
+        var individuallyResolved = enrollments.Where(x => decisions.GetValueOrDefault(x.Id) is "Include" or "Exclude")
+            .Select(x => x.StudentId).ToHashSet();
+        var unresolved = groups.SelectMany(g => g.Students.Where(s => !individuallyResolved.Contains(s.StudentId) &&
+                (s.CurrentSubjectId == null || s.State == "conflicting_choice")))
             .Select(s => s.StudentId).Distinct().Count();
         var reasons = new List<string>();
         if (active == 0) reasons.Add("no_active_students");

@@ -4,6 +4,7 @@ using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Infrastructure.Persistence;
 using SchoolPlatform.Infrastructure.Academics;
+using SchoolPlatform.Infrastructure.Assessments;
 
 namespace SchoolPlatform.Api.Endpoints;
 
@@ -284,10 +285,10 @@ public static class StudentReportPreviewEndpoints
             // A mark is evidence to REVIEW, not permission to auto-enrol a child.
             var memberRows = frozen?.Members ?? await database.ParallelSubjectGroupMembers.AsNoTracking()
                 .Where(m => m.TenantId == tenantId && m.ParallelSubjectGroup.TenantId == tenantId &&
-                    m.ParallelSubjectGroup.IsActive &&
+                    (m.ParallelSubjectGroup.IsActive || m.ParallelSubjectGroup.IsDraft) &&
                     m.ParallelSubjectGroup.AcademicSessionId == enrollment.AcademicSessionId &&
                     m.ParallelSubjectGroup.ClassGroupId == enrollment.ClassGroupId &&
-                    m.ClassSubject.IsActive && m.ClassSubject.ClassGroupId == enrollment.ClassGroupId)
+                    m.ClassSubject.TenantId == tenantId && m.ClassSubject.ClassGroupId == enrollment.ClassGroupId)
                 .Select(m => new SubjectOfferingHistory.ParallelMember(m.ParallelSubjectGroupId,
                     m.ParallelSubjectGroup.DisplayName, m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name))
                 .ToArrayAsync(cancellationToken);
@@ -297,30 +298,35 @@ public static class StudentReportPreviewEndpoints
                     x.ClassGroupId == enrollment.ClassGroupId)
                 .Select(x => new SubjectOfferingHistory.ParallelChoice(x.StudentId, x.ParallelSubjectGroupId, x.SubjectId))
                 .ToArrayAsync(cancellationToken);
-            var parallelGroups = memberRows.GroupBy(x => x.GroupId).Select(g => new
-            {
-                groupId = g.Key,
-                groupName = g.First().GroupName ?? "Parallel subject choice",
-                selectedSubjectId = groupChoices.Where(c => c.GroupId == g.Key &&
-                    g.Any(m => m.SubjectId == c.SubjectId)).Select(c => (Guid?)c.SubjectId).FirstOrDefault(),
-                options = g.GroupBy(m => m.SubjectId).Select(m => new
-                    { subjectId = m.Key, subjectName = m.First().SubjectName }).ToArray()
-            }).ToArray();
-            var offeredBeforeChoice = offeredSubjects.Select(x => x.Id).ToHashSet();
-            var hasUnresolvedElectives = parallelGroups.Any(g =>
-                !g.selectedSubjectId.HasValue || !offeredBeforeChoice.Contains(g.selectedSubjectId.Value));
-            var parallelIds = memberRows.Select(x => x.SubjectId).ToHashSet();
-            var selectedIds = parallelGroups.Where(g => g.selectedSubjectId.HasValue)
-                .Select(g => g.selectedSubjectId!.Value).ToHashSet();
-            offeredSubjects = offeredSubjects.Where(x =>
-                !parallelIds.Contains(x.Id) || selectedIds.Contains(x.Id)).ToList();
-
             var revisions = await database.Set<StudentSubjectOfferingChange>().AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.EnrollmentId == enrollment.Id && x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == chosen.Id)
                 .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).ToListAsync(cancellationToken);
             var latestRevisions = revisions.GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First().Selection);
-            offeredSubjects.RemoveAll(x => latestRevisions.GetValueOrDefault(x.Id) == "Exclude");
-            var individualIds = latestRevisions.Where(x => x.Value == "Include" && !parallelIds.Contains(x.Key)).Select(x => x.Key).ToArray();
+            var parallelGroups = memberRows.GroupBy(x => x.GroupId).Select(g =>
+            {
+                var choices = groupChoices.Where(c => c.GroupId == g.Key && g.Any(m => m.SubjectId == c.SubjectId))
+                    .Select(c => c.SubjectId).Distinct().ToArray();
+                return new {
+                    groupId = g.Key,
+                    groupName = g.First().GroupName ?? "Parallel subject group",
+                    selectedSubjectId = choices.Length == 1 ? (Guid?)choices[0] : null,
+                    options = g.GroupBy(m => m.SubjectId).Select(m => new
+                        { subjectId = m.Key, subjectName = m.First().SubjectName }).ToArray()
+                };
+            }).ToArray();
+            var offeredBeforeChoice = offeredSubjects.Select(x => x.Id).ToHashSet();
+            // A legacy choice resolves inherited members; explicit term selections
+            // resolve each member independently. Missing choices are never inferred
+            // from saved marks, and remain flagged for review.
+            var hasUnresolvedElectives = parallelGroups.Any(g => g.options.Any(option =>
+                latestRevisions.GetValueOrDefault(option.subjectId) is not ("Include" or "Exclude") &&
+                (!g.selectedSubjectId.HasValue ||
+                    (g.selectedSubjectId == option.subjectId && !offeredBeforeChoice.Contains(option.subjectId)))));
+            var parallelIds = memberRows.Select(x => x.SubjectId).ToHashSet();
+            offeredSubjects.RemoveAll(x => latestRevisions.GetValueOrDefault(x.Id) == "Exclude" ||
+                (parallelIds.Contains(x.Id) && latestRevisions.GetValueOrDefault(x.Id) != "Include" &&
+                 parallelGroups.Where(g => g.options.Any(o => o.subjectId == x.Id)).Any(g => g.selectedSubjectId != x.Id)));
+            var individualIds = latestRevisions.Where(x => x.Value == "Include").Select(x => x.Key).ToArray();
             offeredSubjects.AddRange(await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && individualIds.Contains(x.Id))
                 .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken));
 
@@ -353,12 +359,20 @@ public static class StudentReportPreviewEndpoints
                     x.AcademicSessionId == enrollment.AcademicSessionId &&
                     x.IsCurrent && x.IsActive && x.Student.IsActive)
                 .Select(x => x.StudentId).Distinct().ToListAsync(cancellationToken);
-            var classSelections = await database.StudentParallelSubjectChoices.AsNoTracking()
-                .Where(x => x.TenantId == tenantId && x.ClassGroupId == enrollment.ClassGroupId &&
-                    x.AcademicSessionId == enrollment.AcademicSessionId &&
-                    classStudentIds.Contains(x.StudentId))
-                .Select(x => new { x.StudentId, x.SubjectId, x.ParallelSubjectGroupId })
-                .ToListAsync(cancellationToken);
+            // Current peer calculations must use each student's independent
+            // selections. Closed-term peer placement/choices are not reliably
+            // reconstructible here, so do not publish a guessed average.
+            var peerSubjects = new Dictionary<Guid, HashSet<Guid>>();
+            if (chosen.EndDate >= DateOnly.FromDateTime(DateTime.UtcNow) && archived is null)
+            {
+                var changedIds = await database.Set<StudentSubjectOfferingChange>().AsNoTracking()
+                    .Where(x => x.TenantId == tenantId && x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == chosen.Id)
+                    .Select(x => x.SubjectId).Distinct().ToArrayAsync(cancellationToken);
+                var possibleSubjectIds = defaultIds.Concat(assessmentRows.Select(x => x.SubjectId)).Concat(changedIds).Distinct().ToArray();
+                foreach (var subjectId in possibleSubjectIds)
+                    peerSubjects[subjectId] = (await AssessmentEligibility.Eligible(database, tenantId, enrollment.AcademicSessionId,
+                        chosen.Id, enrollment.ClassGroupId, subjectId).Select(x => x.StudentId).ToArrayAsync(cancellationToken)).ToHashSet();
+            }
             var classScores = await database.AcademicAssessmentScores.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && !x.IsVoided &&
                     assessmentIds.Contains(x.AcademicAssessmentId) &&
@@ -392,9 +406,7 @@ public static class StudentReportPreviewEndpoints
                     var projected = complete && weight == checkpointWeight
                         ? Math.Round(items.Sum(x => x.WeightedContribution ?? 0m) * 100m / checkpointWeight,
                             2, MidpointRounding.AwayFromZero) : (decimal?)null;
-                    var isParallel = parallelIds.Contains(subject.Id);
-                    var peers = classStudentIds.Where(id => !isParallel ||
-                        classSelections.Any(c => c.StudentId == id && c.SubjectId == subject.Id)).ToArray();
+                    var peers = peerSubjects.GetValueOrDefault(subject.Id) ?? [];
                     var comparable = new List<decimal>();
                     if (weight == checkpointWeight && items.Length > 0)
                     {
@@ -500,13 +512,10 @@ public static class StudentReportPreviewEndpoints
             {
                 foreach (var peer in classStudentIds)
                 {
-                    // Compare overall outcomes only within the same selected
-                    // parallel-subject track; do not mix Chemistry and Accounting.
-                    if (!parallelGroups.All(g => g.selectedSubjectId.HasValue &&
-                        classSelections.Any(c => c.StudentId == peer &&
-                            c.ParallelSubjectGroupId == g.groupId && c.SubjectId == g.selectedSubjectId.Value)))
-                        continue;
-                    var peerSubjects = new List<decimal>();
+                    // Compare only classmates with the exact same individual subjects.
+                    var peerOffered = peerSubjects.Where(x => x.Value.Contains(peer)).Select(x => x.Key).ToHashSet();
+                    if (!peerOffered.SetEquals(subjects.Select(x => x.SubjectId))) continue;
+                    var peerResults = new List<decimal>();
                     foreach (var subject in subjects)
                     {
                         if (!subject.Assessments.All(a =>
@@ -515,10 +524,10 @@ public static class StudentReportPreviewEndpoints
                         foreach (var a in subject.Assessments)
                             obtained += classScoresLookup[(peer, a.AssessmentId)] /
                                 a.MaximumScore * a.WeightPercentage;
-                        peerSubjects.Add(obtained * 100m / firstHalfWeight);
+                        peerResults.Add(obtained * 100m / firstHalfWeight);
                     }
-                    if (peerSubjects.Count == subjects.Length)
-                        fullyComparablePeers.Add(peerSubjects.Average());
+                    if (peerResults.Count == subjects.Length)
+                        fullyComparablePeers.Add(peerResults.Average());
                 }
             }
             decimal? classOverallAverage = fullyComparablePeers.Count > 0
@@ -569,8 +578,7 @@ public static class StudentReportPreviewEndpoints
                 totalMissingMarks = subjects.Sum(x => x.MissingScores),
                 hasUnresolvedElectives,
                 parallelGroups,
-                canManageSubjectChoices = currentUser.HasPermission("students.update") ||
-                    currentUser.HasPermission("academics.configure"),
+                canManageSubjectChoices = currentUser.HasPermission("academics.configure"),
                 canCorrectScores = currentUser.HasPermission("students.update") ||
                     currentUser.HasPermission("teacher.subjects.read"),
                 voidedMarks = voidedMarks.Select(x => new {
