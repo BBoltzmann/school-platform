@@ -604,7 +604,7 @@ test("student bill confirms one durable reference under concurrent requests and 
   expect((await page.request.get(`/api/fees/students/${fixture.students.ayo.id}/bills?billId=${confirmed.billId}`)).status()).toBe(404);
 });
 
-test("student profile records effective withdrawal and reinstatement without rewriting debt", async ({page})=>{
+test("student profile billing fits desktop tablet and mobile and preserves debt across effective changes", async ({page})=>{
   await signIn(page,fixture.adminEmail,fixture.password,"admin");
   const id=fixture.students.ayo.id, term=fixture.termId;
   const account=`/api/fees/students/${id}/account?academicTermId=${term}`;
@@ -614,6 +614,17 @@ test("student profile records effective withdrawal and reinstatement without rew
   await page.goto(`/app/${slug}/students/${id}`);
   const widget=page.getByRole("region",{name:"Billing withdrawal and reinstatement"});
   await widget.getByRole("button",{name:"Load billing eligibility history"}).click();
+  for(const width of [1440,768,390]) {
+    await page.setViewportSize({width,height:900});
+    const date=widget.getByLabel("Effective date");
+    await expect(date).toBeVisible();
+    await date.fill("2026-06-01");
+    await expect(date).toHaveValue("2026-06-01");
+    const box=await widget.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);
+  }
   await widget.getByLabel("Effective date").fill("2026-01-02");
   await widget.getByLabel("Reason").fill("Synthetic withdrawal correction");
   page.once("dialog",dialog=>dialog.accept());
@@ -658,22 +669,4 @@ test("concurrent payment and bill confirmation leave one receipt and consistent 
   expect(after.payments).toHaveLength(before.payments.length+1);
   expect(after.totalCharges).toBe(before.totalCharges);
   expect(after.outstandingBalance).toBeCloseTo(Math.max(0,before.outstandingBalance-5),2);
-});
-
-test("profile billing controls fit desktop tablet and mobile viewports", async ({page})=>{
-  await signIn(page,fixture.adminEmail,fixture.password,"admin");
-  await page.goto(`/app/${slug}/students/${fixture.students.ada.id}`);
-  const widget=page.getByRole("region",{name:"Billing withdrawal and reinstatement"});
-  await widget.getByRole("button",{name:"Load billing eligibility history"}).click();
-  for(const width of [1440,768,390]) {
-    await page.setViewportSize({width,height:900});
-    const date=widget.getByLabel("Effective date");
-    await expect(date).toBeVisible();
-    await date.fill("2026-06-01");
-    await expect(date).toHaveValue("2026-06-01");
-    const box=await widget.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);
-  }
 });
