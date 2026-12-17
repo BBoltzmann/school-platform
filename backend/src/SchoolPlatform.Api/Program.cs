@@ -814,6 +814,7 @@ SchoolPlatform.Api.Endpoints.StudentReportCorrectionsEndpoints.MapStudentReportC
 SchoolPlatform.Api.Endpoints.InventoryEndpoints.MapInventoryEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.FeesEndpoints.MapFeesEndpoints(app);
+SchoolPlatform.Api.Endpoints.SchoolCashEndpoints.MapSchoolCashEndpoints(app);
 
 SchoolPlatform.Api.Endpoints.SelfProfileEndpoints.MapSelfProfileEndpoints(app);
 SchoolPlatform.Api.Endpoints.AuthenticatedChangePasswordEndpoints.MapAuthenticatedChangePasswordEndpoints(app);

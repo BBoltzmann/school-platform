@@ -427,3 +427,36 @@ test("signed-in admin completes the student discount flow end to end", async ({ 
 
   await context.close();
 });
+
+test("cash statement combines fee receipts and non-fee income with expenses and audited voids", async ({ page }) => {
+  await signIn(page, fixture.adminEmail, fixture.password, "admin");
+  await page.goto(`/app/${slug}/finance`);
+  await expect(page.getByRole("heading", { name: "Income & Expenditure" })).toBeVisible();
+  const today = await page.getByLabel("To (UTC)").inputValue();
+  const path = `/api/finance/cash?from=${today}&to=${today}`;
+  const baselineResponse = await page.request.get(path);
+  expect(baselineResponse.ok()).toBeTruthy();
+  const baseline = await baselineResponse.json();
+  const income = { requestId: crypto.randomUUID(), date: today, direction: "Income", category: "Bank interest", description: "Synthetic test interest", amount: 75.25 };
+  const expense = { ...income, requestId: crypto.randomUUID(), direction: "Expense", category: "Utilities", description: "Synthetic test utilities", amount: 40.50 };
+  const first = await page.request.post("/api/finance/cash", { data: income });
+  expect(first.ok()).toBeTruthy();
+  const retries = await Promise.all([page.request.post("/api/finance/cash", { data: expense }), page.request.post("/api/finance/cash", { data: expense })]);
+  expect(retries.every(response => response.ok())).toBeTruthy();
+  const [entry, replay] = await Promise.all(retries.map(response => response.json()));
+  expect(replay.id).toBe(entry.id);
+  expect((await page.request.post("/api/finance/cash", { data: { ...expense, amount: 41 } })).status()).toBe(409);
+  await page.getByRole("button", { name: "View cash statement" }).click();
+  await expect(page.getByText("Synthetic test utilities")).toBeVisible();
+  const statement = await (await page.request.get(path)).json();
+  expect(statement.feeIncome).toBe(baseline.feeIncome);
+  expect(statement.otherIncome - baseline.otherIncome).toBeCloseTo(75.25, 2);
+  expect(statement.expenditure - baseline.expenditure).toBeCloseTo(40.50, 2);
+  expect(statement.netCash - baseline.netCash).toBeCloseTo(34.75, 2);
+  expect((await page.request.post(`/api/finance/cash/${entry.id}/void`, { data: { reason: "" } })).status()).toBe(400);
+  expect((await page.request.post(`/api/finance/cash/${entry.id}/void`, { data: { reason: "Incorrect synthetic voucher" } })).ok()).toBeTruthy();
+  const corrected = await (await page.request.get(path)).json();
+  expect(corrected.expenditure).toBe(baseline.expenditure);
+  expect(corrected.netCash - baseline.netCash).toBeCloseTo(75.25, 2);
+  expect(corrected.entries.find((row: { id: string }) => row.id === entry.id)?.voidedAtUtc).toBeTruthy();
+});

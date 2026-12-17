@@ -22,6 +22,31 @@ namespace SchoolPlatform.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("SchoolPlatform.Domain.Fees.SchoolCashEntry", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("RequestId").HasColumnType("uuid");
+                b.Property<DateOnly>("Date").HasColumnType("date");
+                b.Property<string>("Direction").IsRequired().HasMaxLength(8).HasColumnType("character varying(8)");
+                b.Property<string>("Category").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
+                b.Property<string>("Description").IsRequired().HasMaxLength(250).HasColumnType("character varying(250)");
+                b.Property<decimal>("Amount").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                b.Property<string>("Reference").HasMaxLength(150).HasColumnType("character varying(150)");
+                b.Property<DateTime?>("VoidedAtUtc").IsConcurrencyToken().HasColumnType("timestamp with time zone");
+                b.Property<DateTime>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                b.Property<DateTime?>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("TenantId", "RequestId").IsUnique();
+                b.HasIndex("TenantId", "Date");
+                b.ToTable("school_cash_entries", t =>
+                {
+                    t.HasCheckConstraint("CK_school_cash_amount", "\"Amount\" > 0");
+                    t.HasCheckConstraint("CK_school_cash_direction", "\"Direction\" IN ('Income', 'Expense')");
+                });
+            });
+
+
             modelBuilder.Entity("SchoolPlatform.Domain.Academics.AcademicLevel", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3818,6 +3843,10 @@ namespace SchoolPlatform.Infrastructure.Persistence.Migrations
                 {
                     b.Navigation("Days");
                 });
+            modelBuilder.Entity("SchoolPlatform.Domain.Fees.SchoolCashEntry", b =>
+            {
+                b.HasOne("SchoolPlatform.Domain.Tenancy.Tenant", null).WithMany().HasForeignKey("TenantId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
 #pragma warning restore 612, 618
         }
     }
