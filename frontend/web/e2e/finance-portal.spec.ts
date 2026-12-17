@@ -782,12 +782,20 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     await movement.getByLabel("Recipient",{exact:true}).selectOption(fixture.students.ada.id);
     await movement.getByLabel("Quantity").fill("4");
     expect((await submit()).status()).toBe(400);
+    await movement.getByLabel("Movement Type").selectOption("AdjustmentOut");
+    await movement.getByLabel("From Location").selectOption(location.id);
+    await movement.getByLabel("Quantity").fill("1");
+    const adjustmentReload = page.waitForEvent("load");
+    const adjusted = await submit();
+    expect(adjusted.ok(), `Stock adjustment returned ${adjusted.status()}`).toBeTruthy();
+    await adjustmentReload;
     const stored=await (await page.request.get("/api/inventory/setup")).json();
-    expect(stored.recentTransactions.length).toBe(2);
+    expect(stored.recentTransactions).toHaveLength(3);
+    expect(stored.recentTransactions).toContainEqual(expect.objectContaining({type:"AdjustmentOut", quantity:1, fromLocationName:"Synthetic store"}));
     await page.getByRole("button",{name:"History",exact:true}).click();
     await expect(page.getByText("Inventory History",{exact:true})).toBeVisible();
     const item=stored.items.find((x:{name:string})=>x.name==="Synthetic handbook");
-    expect(item.variants[0].totalQuantity).toBe(3);
+    expect(item.variants[0].totalQuantity).toBe(2);
   });
 
   await test.step("create and edit a teacher and assign a class subject in the staff portal",async()=>{

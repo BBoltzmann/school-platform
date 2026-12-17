@@ -14,6 +14,10 @@ using Xunit.Abstractions;
 
 namespace SchoolPlatform.IntegrationTests;
 
+[CollectionDefinition("Serial API measurements", DisableParallelization = true)]
+public sealed class SerialApiMeasurementsCollection { }
+
+[Collection("Serial API measurements")]
 public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
 {
     [PostgresTimetableFact]
@@ -49,8 +53,10 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
         Guid selected = Guid.Empty;
         var seeded = 0;
         var evidence = new List<string> {
-            "| Students | Endpoint | First ms | Warm median ms | Warm p95 ms | Errors |",
-            "|---:|---|---:|---:|---:|---|"
+            "Serial TestHost/PG17. One first request, three unmeasured warm-ups, twenty measured warm requests per endpoint. Cohorts grow in place in ascending order; database cache is not reset.",
+            "",
+            "| Students | Endpoint | First ms | Warm median ms | Warm p95 ms | Response bytes | Errors |",
+            "|---:|---|---:|---:|---:|---:|---|"
         };
         var failures = new List<string>();
         foreach (var size in new[] { 1000, 5000, 10000 })
@@ -85,17 +91,19 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
             })
             {
                 double? first = null;
+                int bytes = 0;
                 var samples = new List<double>();
                 var errors = new List<string>();
-                for (var i = 0; i <= 20; i++)
+                for (var i = 0; i <= 23; i++)
                 {
                     var clock = Stopwatch.StartNew();
                     try
                     {
                         using var response = await client.GetAsync(path);
                         if (!response.IsSuccessStatusCode) { errors.Add($"HTTP {(int)response.StatusCode}"); break; }
+                        bytes = (await response.Content.ReadAsByteArrayAsync()).Length;
                         if (i == 0) first = clock.Elapsed.TotalMilliseconds;
-                        else samples.Add(clock.Elapsed.TotalMilliseconds);
+                        else if (i > 3) samples.Add(clock.Elapsed.TotalMilliseconds);
                     }
                     catch (OperationCanceledException) { errors.Add("timeout"); break; }
                     catch (HttpRequestException) { errors.Add("transport error"); break; }
@@ -106,7 +114,7 @@ public sealed class SchoolScaleBenchmarkTests(ITestOutputHelper output)
                 var p95 = warm.Length == 0 ? (double?)null : warm[(int)Math.Ceiling(warm.Length*.95)-1];
                 var error = errors.Count == 0 ? "0" : $"{string.Join(", ",errors)} ({warm.Length}/20 warm samples)";
                 if (errors.Count != 0) failures.Add($"{size} {name}: {error}");
-                var row = $"| {size} | {name} | {Format(first)} | {Format(median)} | {Format(p95)} | {error} |";
+                var row = $"| {size} | {name} | {Format(first)} | {Format(median)} | {Format(p95)} | {bytes} | {error} |";
                 output.WriteLine(row);
                 evidence.Add(row);
             }
