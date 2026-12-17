@@ -19,6 +19,15 @@ public sealed class StudentSubjectOfferingChange : TenantEntity
         Reason = reason;
     }
 
+    // Revisions are read by timestamp, then ID. Advance beyond the previous
+    // revision even when application hosts have skewed clocks. PostgreSQL
+    // stores timestamps at microsecond precision.
+    public void EnsureCreatedAfter(DateTime? previous)
+    {
+        if (previous.HasValue && CreatedAtUtc < previous.Value.AddTicks(10))
+            CreatedAtUtc = previous.Value.AddTicks(10);
+    }
+
     public Guid EnrollmentId { get; private set; }
     public Guid ClassGroupId { get; private set; }
     public Guid AcademicTermId { get; private set; }

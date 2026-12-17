@@ -37,9 +37,9 @@ export async function GET(request: Request) {
     }
     cards.push({...toReportCard(report, previous?.ok ? await previous.json() : undefined), classCount});
   }
-  const targetSchool = session.tenantSlug === "antioch-college";
   const pdf = await renderReportCards(cards, { logoDataUrl:session.tenantBranding.logoDataUrl,
-    schoolName:targetSchool ? "ANTIOCH ROYAL COLLEGE" : session.tenantName, locality:targetSchool ? "IKOTUN" : "" });
+    schoolName:session.tenantName, address:session.tenantBranding.address,
+    phone:session.tenantBranding.contactPhone, email:session.tenantBranding.contactEmail });
   return new Response(new Uint8Array(pdf), { headers: { ...headers, "Content-Type":"application/pdf",
     "Content-Disposition":`${q.has("download") ? "attachment" : "inline"}; filename="${classId ? "class-report-cards" : "student-report-card"}.pdf"` } });
 }

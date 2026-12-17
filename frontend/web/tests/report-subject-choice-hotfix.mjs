@@ -11,9 +11,9 @@ const migration = read("backend/src/SchoolPlatform.Infrastructure/Persistence/Mi
 const ui = read("frontend/web/src/components/reports/student-report-preview.tsx");
 const snapshot = read("backend/src/SchoolPlatform.Infrastructure/Persistence/Migrations/SchoolPlatformDbContextModelSnapshot.cs");
 
-test("parallel alternatives require persisted per-student choice before inclusion", () => {
+test("parallel members use explicit individual selections before legacy choices", () => {
   assert.match(api, /StudentParallelSubjectChoices/);
-  assert.match(api, /parallelIds\.Contains\(x\.Id\) \|\| selectedIds\.Contains\(x\.Id\)/);
+  assert.match(api, /latestRevisions\.GetValueOrDefault\(x\.Id\) != "Include"/);
   assert.match(api, /hasUnresolvedElectives/);
   assert.match(choices, /AssessmentReadinessService/);
   const eligibility = read("backend/src/SchoolPlatform.Infrastructure/Assessments/AssessmentEligibility.cs");
@@ -33,11 +33,13 @@ test("scores are recoverable, audited, and do not count after being voided", () 
   assert.match(choices, /reason/);
 });
 
-test("projected A-F grades and subject-specific class averages require complete checkpoint", () => {
+test("projected grades use saved bands and peer averages require complete checkpoints", () => {
   assert.match(api, /weight == checkpointWeight/);
   assert.match(api, /items\.All\(a => classScoresLookup\.ContainsKey/);
-  assert.match(api, /classSelections\.Any/);
-  for (const boundary of ["70m", "60m", "50m", "40m"]) assert.ok(api.includes(boundary));
+  assert.match(api, /AssessmentEligibility\.Eligible/);
+  assert.match(api, /ConfiguredGrade\(projected\)/);
+  assert.match(api, /gradeBands\?\.OrderByDescending/);
+  assert.doesNotMatch(api, /private static string Grade\(decimal percent\)/);
   assert.match(api, /classAverage\.HasValue/);
 });
 
@@ -48,7 +50,7 @@ test("draft report has parent-teacher alerts and print-only report area", () => 
   assert.match(ui, /classAverageCount/);
   assert.match(ui, /correctMark/);
   assert.match(ui, /saveChoice/);
-  assert.match(api, /contact the subject teacher/);
+  assert.match(api, /review progress with the subject teacher/);
 });
 
 test("migration is additive, snapshot records additions and rollback refuses destructive loss", () => {

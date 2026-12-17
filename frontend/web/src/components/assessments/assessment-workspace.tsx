@@ -491,6 +491,7 @@ export function AssessmentWorkspace({
                 "application/json",
             },
             body: JSON.stringify({
+              expectedRevision: scoreSheet.revision,
               scores:
                 scoreSheet.students.map(
                   (student) => {
@@ -530,6 +531,8 @@ export function AssessmentWorkspace({
       setScoreSheet(
         result
       );
+      setScores(Object.fromEntries((result as AssessmentScoreSheet).students.map(student =>
+        [student.studentId, student.rawScore === null ? "" : String(student.rawScore)])));
 
       setNotice(
         "Scores saved."
@@ -1190,7 +1193,7 @@ export function AssessmentWorkspace({
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           {readiness.activeStudents === 0 ? "There are no active enrolled students in this class and session." :
             readiness.reasons.includes("missing_parallel_choices") ?
-              `${readiness.unresolvedStudents} student choice(s) need administrator review. Existing marks remain available where no explicit choice overrides them.` :
+              `${readiness.unresolvedStudents} student choice(s) need administrator review. Existing marks are preserved, but unconfirmed subjects cannot be edited.` :
               readiness.reasons.includes("conflicting_choices") ? "Some parallel-subject choices conflict with saved marks. Ask your school administrator to review them." :
               readiness.reasons.includes("parallel_group_draft") ? "This parallel group is a draft. Your school administrator must confirm all student choices before activation." : null}
         </div>
@@ -1497,6 +1500,10 @@ function GradebookPanel({
       {!gradebook.students.length && (
         <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
       )}
+      <p className="px-5 pt-3 text-xs text-muted-foreground">Subtotals are provisional weighted sums, not published final results. Missing marks are not zero.</p>
+      {gradebook.assessments.length > 0 && !gradebook.assessments.some(a => a.type?.trim().toLowerCase() === "exam") && (
+        <p role="status" className="px-5 pt-3 text-sm text-amber-700">No active Exam component is configured. Review this subject’s assessment types before treating any total as complete.</p>
+      )}
       <p className="px-5 pt-3 text-xs text-muted-foreground md:hidden">Review each student’s scores below without horizontal scrolling.</p>
       {/* On phones the entire gradebook must be readable without sideways scrolling. */}
       <div className="divide-y md:hidden" aria-label="Subject gradebook by student">
@@ -1512,10 +1519,11 @@ function GradebookPanel({
                 <div className="min-w-0">
                   <h3 className="break-words font-semibold">{student.studentName}</h3>
                   <p className="text-xs text-muted-foreground">{student.admissionNumber}</p>
+                  {student.isEligible === false && <p className="text-xs text-amber-700">Historical marks — subject selection requires review</p>}
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="text-xl font-bold tabular-nums">{formatNumber(student.totalWeightedScore)}</p>
-                  <p className="text-[11px] text-muted-foreground">Current weighted total</p>
+                  <p className="text-[11px] text-muted-foreground">Weighted subtotal · draft</p>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
@@ -1585,7 +1593,7 @@ function GradebookPanel({
               )}
 
               <th className="px-4 py-3 text-center font-semibold">
-                Total
+                Weighted subtotal (draft)
               </th>
             </tr>
           </thead>
@@ -1610,6 +1618,7 @@ function GradebookPanel({
                         student.admissionNumber
                       }
                     </div>
+                    {student.isEligible === false && <div className="text-xs text-amber-700">Historical marks — selection requires review</div>}
                   </td>
 
                   {gradebook.assessments.map(

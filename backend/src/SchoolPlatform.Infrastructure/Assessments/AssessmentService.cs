@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using System.Text.Json;
 using SchoolPlatform.Application.Assessments;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Domain.Assessments;
@@ -175,6 +177,10 @@ public sealed class AssessmentService : IAssessmentService
         var tenantId =
             _tenantContext.TenantId;
 
+        // Serialize configuration changes with score saves before inspecting scores.
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await LockAssessmentAsync(tenantId, assessmentId, cancellationToken);
+
         var assessment =
             await _database.AcademicAssessments
                 .SingleOrDefaultAsync(
@@ -239,6 +245,7 @@ public sealed class AssessmentService : IAssessmentService
 
         await _database.SaveChangesAsync(
             cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return await GetAssessmentResultAsync(
             assessment.Id,
@@ -252,6 +259,10 @@ public sealed class AssessmentService : IAssessmentService
     {
         var tenantId =
             _tenantContext.TenantId;
+
+        // Serialize configuration changes with score saves before inspecting scores.
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await LockAssessmentAsync(tenantId, assessmentId, cancellationToken);
 
         var assessment =
             await _database.AcademicAssessments
@@ -268,6 +279,7 @@ public sealed class AssessmentService : IAssessmentService
 
         await _database.SaveChangesAsync(
             cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<AssessmentScoreSheetResult>
@@ -292,17 +304,11 @@ public sealed class AssessmentService : IAssessmentService
                 tenantId,
                 cancellationToken);
 
-        var scores =
-            await _database.AcademicAssessmentScores
-                .AsNoTracking()
-                .Where(x =>
-                    x.TenantId == tenantId &&
-                    x.AcademicAssessmentId ==
-                        assessment.Id && !x.IsVoided)
-                .ToDictionaryAsync(
-                    x => x.StudentId,
-                    x => x.RawScore,
-                    cancellationToken);
+        // Include voided rows in the revision, but never display them as marks.
+        var scoreRows = await _database.AcademicAssessmentScores.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AcademicAssessmentId == assessment.Id)
+            .ToListAsync(cancellationToken);
+        var scores = scoreRows.Where(x => !x.IsVoided).ToDictionary(x => x.StudentId, x => x.RawScore);
 
         var weightTotal =
             await GetConfiguredWeightTotalAsync(
@@ -337,7 +343,8 @@ public sealed class AssessmentService : IAssessmentService
             assessment,
             weightTotal,
             rows,
-            await GetReadinessAsync(assessment.AcademicTermId, assessment.ClassGroupId, assessment.SubjectId, cancellationToken));
+            await GetReadinessAsync(assessment.AcademicTermId, assessment.ClassGroupId, assessment.SubjectId, cancellationToken),
+            ScoreSheetRevision(assessment, scoreRows));
     }
 
     public async Task<AssessmentScoreSheetResult>
@@ -356,6 +363,35 @@ public sealed class AssessmentService : IAssessmentService
                 cancellationToken);
 
         await EnsureAssessmentAccessAsync(assessment, tenantId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(request.ExpectedRevision))
+            throw new AssessmentScoreConflictException("This score sheet is out of date. Reload before saving.");
+
+        // The assessment row is the stable lock for first scores as well as updates.
+        // Score corrections use the same lock, so a stale sheet cannot restore a void.
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+        await LockAssessmentAsync(tenantId, assessmentId, cancellationToken);
+        assessment = await GetAssessmentResultAsync(assessmentId, tenantId, cancellationToken);
+        var revisionRows = await _database.AcademicAssessmentScores.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.AcademicAssessmentId == assessmentId)
+            .ToListAsync(cancellationToken);
+        if (!string.Equals(request.ExpectedRevision, ScoreSheetRevision(assessment, revisionRows), StringComparison.Ordinal))
+            throw new AssessmentScoreConflictException("Scores or assessment settings changed since this sheet was opened. Reload before saving.");
+
+        // Offering edits lock the same enrollment rows. Lock submitted pupils in a
+        // stable order before checking eligibility so a concurrent individual
+        // removal cannot slip between validation and the score write.
+        if (_database.Database.IsNpgsql())
+        {
+            var submittedStudentIds = request.Scores.Select(x => x.StudentId).Distinct().ToArray();
+            var enrollmentIds = await _database.StudentEnrollments.AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.AcademicSessionId == assessment.AcademicSessionId &&
+                    x.ClassGroupId == assessment.ClassGroupId && x.IsCurrent && x.IsActive && submittedStudentIds.Contains(x.StudentId))
+                .Select(x => x.Id).OrderBy(x => x).ToArrayAsync(cancellationToken);
+            foreach (var enrollmentId in enrollmentIds)
+                await _database.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM student_enrollments WHERE "TenantId" = {tenantId} AND "Id" = {enrollmentId} FOR UPDATE
+                    """, cancellationToken);
+        }
 
         var students =
             await GetStudentsForAssessmentAsync(
@@ -458,6 +494,7 @@ public sealed class AssessmentService : IAssessmentService
 
         await _database.SaveChangesAsync(
             cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return await GetScoreSheetAsync(
             assessment.Id,
@@ -499,6 +536,8 @@ public sealed class AssessmentService : IAssessmentService
                 cancellationToken,
                 includePreviouslyScored: true);
 
+        var eligibleIds = (await AssessmentEligibility.Eligible(_database, tenantId, first.AcademicSessionId,
+            academicTermId, classGroupId, subjectId).Select(x => x.StudentId).ToArrayAsync(cancellationToken)).ToHashSet();
         var assessmentIds =
             assessments
                 .Select(x => x.Id)
@@ -578,7 +617,8 @@ public sealed class AssessmentService : IAssessmentService
                     student.AdmissionNumber,
                     student.Name,
                     Round(total),
-                    cells));
+                    cells,
+                    eligibleIds.Contains(student.Id)));
         }
 
         var configuredWeight =
@@ -882,6 +922,25 @@ public sealed class AssessmentService : IAssessmentService
             throw new InvalidOperationException(
                 $"Assessment weights cannot exceed 100%. The proposed total is {total:0.##}%.");
         }
+    }
+
+    private async Task LockAssessmentAsync(Guid tenantId, Guid assessmentId, CancellationToken cancellationToken)
+    {
+        if (_database.Database.IsNpgsql())
+            await _database.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT "Id" FROM academic_assessments WHERE "TenantId" = {tenantId} AND "Id" = {assessmentId} FOR UPDATE
+                """, cancellationToken);
+    }
+
+    private static string ScoreSheetRevision(AssessmentResult assessment, IEnumerable<AcademicAssessmentScore> scores)
+    {
+        var value = new {
+            assessment.Id, assessment.Type, assessment.Title, assessment.MaximumScore, assessment.WeightPercentage,
+            Scores = scores.OrderBy(x => x.StudentId).Select(x => new {
+                x.Id, x.StudentId, x.RawScore, x.IsVoided, UpdatedTicks = x.UpdatedAtUtc.Ticks
+            }).ToArray()
+        };
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
     }
 
     private static AssessmentStudentScoreResult BuildScoreRow(

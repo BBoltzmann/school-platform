@@ -126,7 +126,7 @@ public sealed class PlatformAdminTests
         var tenant = await database.Tenants.SingleAsync(x => x.Slug == "antioch-college");
         var service = scope.ServiceProvider.GetRequiredService<IPlatformAdminService>();
         await service.UpdateBrandingAsync(tenant.Id, new UpdateTenantBrandingRequest(
-            null, null, null, null, "Tenant motto", null, null, null,
+            null, "office@school.example", "+123", "Campus Road", "Tenant motto", null, null, null,
             "data:image/png;base64,AQID", null, "#123456", "#654321", "#ABCDEF"));
         var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(AuthenticationFactory.AdminEmail, AuthenticationFactory.OldPassword, "antioch-college"));
         var session = await login.Content.ReadFromJsonAsync<LoginResult>();
@@ -134,6 +134,9 @@ public sealed class PlatformAdminTests
         var context = await client.GetFromJsonAsync<JsonElement>("/api/tenant/context");
         var branding = context.GetProperty("tenantBranding");
         Assert.Equal("Tenant motto", branding.GetProperty("motto").GetString());
+        Assert.Equal("Campus Road", branding.GetProperty("address").GetString());
+        Assert.Equal("+123", branding.GetProperty("contactPhone").GetString());
+        Assert.Equal("office@school.example", branding.GetProperty("contactEmail").GetString());
         Assert.Equal("data:image/png;base64,AQID", branding.GetProperty("logoDataUrl").GetString());
         Assert.Equal("#123456", branding.GetProperty("primaryColor").GetString());
     }

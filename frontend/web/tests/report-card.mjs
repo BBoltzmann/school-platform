@@ -54,3 +54,82 @@ test('individual and 40-student bulk PDFs use exactly one portrait A4 page per r
     if(out) await writeFile(`${out}/${name}.pdf`,bytes);
   }
 });
+
+test('a 100% CA-only configuration cannot masquerade as a final result',()=>{
+  const report = {...record, gradeBands:[{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}],
+    subjects:[{subjectId:'digital',subjectName:'Digital Technology',assessments:[
+      {type:'Other',rawScore:54,maximumScore:100,weightPercentage:100}]}]};
+  const result = toReportCard(report).subjects[0];
+  assert.equal(result.ca,54);
+  assert.equal(result.exam,null);
+  assert.equal(result.total,null);
+  assert.equal(result.grade,undefined);
+});
+
+test('saved zero, missing exam and displayed fractional boundary remain distinct',()=>{
+  const report = {...record,gradeBands:[{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}],
+    subjects:[{subjectId:'digital',subjectName:'Digital Technology',assessments:[
+      {type:'Test',rawScore:35,maximumScore:40,weightPercentage:40},
+      {type:'Exam',rawScore:0,maximumScore:60,weightPercentage:60}]}]};
+  assert.equal(toReportCard(report).subjects[0].exam,0);
+  assert.equal(toReportCard(report).subjects[0].total,35);
+  report.subjects[0].assessments[1].rawScore = null;
+  assert.equal(toReportCard(report).subjects[0].total,null);
+  report.subjects[0].assessments[1].rawScore = 34.999;
+  const rounded = toReportCard(report).subjects[0];
+  assert.equal(rounded.total,70);
+  assert.equal(rounded.grade,'A1');
+});
+
+test('PDF contains independent teacher and principal comments in that order', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const bytes = await renderReportCards([{...toReportCard(regular), teacherComment:'Teacher observation alpha', principalComment:'Principal observation beta'}]);
+  const raw = Buffer.from(bytes).toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
+    try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
+  }).join('\n');
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1')).join('\n');
+  assert.ok(text.includes('Teacher observation alpha'));
+  assert.ok(text.includes('Principal observation beta'));
+  assert.ok(text.indexOf('Teacher observation alpha') < text.indexOf('Principal observation beta'));
+});
+
+test('overall grade follows the configured scale only for complete, confirmed results',()=>{
+  const gradeBands = [{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}];
+  const report = {...record, gradeBands, subjects:[subject('a','Mathematics')]};
+  assert.equal(toReportCard(report).overallGrade, 'A1');
+  assert.equal(toReportCard({...report,hasUnresolvedElectives:true}).overallGrade, null);
+  assert.equal(toReportCard({...report,unmatchedRecordedSubjects:[{}]}).overallGrade, null);
+  report.subjects[0].assessments[1].rawScore = null;
+  assert.equal(toReportCard(report).overallGrade, null);
+});
+
+test('PDF uses supplied school contacts and places position below class count', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const bytes = await renderReportCards([{...toReportCard(regular), classCount:6, positionInClass:3, termEnds:'2026-12-18'}],
+    {schoolName:'Fictional School',address:'1 Fictional Road',phone:'000-000',email:'office@example.test'});
+  const raw = Buffer.from(bytes).toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
+    try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
+  }).join('\n');
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1')).join('\n');
+  for (const value of ['Fictional School', '1 Fictional Road', '000-000', 'office@example.test', '2026-12-18', '3 out of 6'])
+    assert.ok(text.includes(value), value);
+  assert.ok(text.indexOf('No. in class') < text.indexOf('Position in class'));
+  assert.ok(text.indexOf('Position in class') < text.indexOf('Subjects offered'));
+});
+
+test('individual and bulk report pages do not contain the removed policy heading', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const card = toReportCard(regular);
+  for (const cards of [[card], [card, {...card, studentName:'Synthetic Second Student'}]]) {
+    const bytes = await renderReportCards(cards);
+    const raw = Buffer.from(bytes).toString('latin1');
+    const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m => {
+      try { return [inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1')]; } catch { return []; }
+    }).join('\n');
+    const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m => Buffer.from(m[1], 'hex').toString('latin1')).join('\n');
+    assert.doesNotMatch(text, /NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT/i);
+    assert.match(text, /SUBJECTS/);
+  }
+});

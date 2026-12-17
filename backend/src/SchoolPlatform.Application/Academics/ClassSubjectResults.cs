@@ -1,7 +1,9 @@
 namespace SchoolPlatform.Application.Academics;
 
 public sealed record ClassSubjectResult(Guid Id, Guid SubjectId, string SubjectName, string SubjectCode);
-public sealed record ClassSubjectOfferingResult(Guid ClassGroupId, bool UsesCustomSubjectOffering, IReadOnlyCollection<ClassSubjectResult> Subjects);
+public sealed record ClassSubjectCatalogResult(Guid SubjectId, bool IsActive, bool OfferingEnabled);
+public sealed record ClassSubjectOfferingResult(Guid ClassGroupId, bool UsesCustomSubjectOffering, IReadOnlyCollection<ClassSubjectResult> Subjects,
+    IReadOnlyCollection<ClassSubjectCatalogResult> Catalog);
 public sealed record SetClassSubjectsRequest(IReadOnlyCollection<Guid> SubjectIds);
 
 public interface IClassSubjectService

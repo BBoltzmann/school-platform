@@ -7,6 +7,9 @@ export type SessionContext = {
   tenantName: string;
   tenantBranding: {
     motto?: string | null;
+    address?: string | null;
+    contactPhone?: string | null;
+    contactEmail?: string | null;
     logoDataUrl?: string | null;
     iconDataUrl?: string | null;
     primaryColor: string;

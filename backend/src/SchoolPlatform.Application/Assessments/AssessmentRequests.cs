@@ -17,7 +17,9 @@ public sealed record UpdateAssessmentRequest(
     int SortOrder);
 
 public sealed record SaveAssessmentScoresRequest(
-    IReadOnlyCollection<SaveAssessmentScoreItemRequest> Scores);
+    IReadOnlyCollection<SaveAssessmentScoreItemRequest> Scores, string? ExpectedRevision = null);
+
+public sealed class AssessmentScoreConflictException(string message) : Exception(message) { }
 
 public sealed record SaveAssessmentScoreItemRequest(
     Guid StudentId,

@@ -30,7 +30,7 @@ test("assessment workspace requests and renders the selected Mathematics class r
     const id = url.searchParams.get("classGroupId");
     requested.push([url.pathname, id, url.searchParams.get("subjectId")]);
     const data = url.pathname === "/api/assessments" ? [{ id: "assessment", title: "Quiz", type: "Test", maximumScore: 20, weightPercentage: 10 }]
-      : { classGroupName: id === "jss1" ? "JSS 1" : "JSS 2", subjectName: "Mathematics", classGroupId: id, subjectId: "math", academicTermId: "term", isComplete: false, configuredWeightTotal: 10, assessments: [], students: [{ studentId: id, studentName: id === "jss1" ? "Ada One" : "Bola Two", admissionNumber: id, scores: [], totalWeightedScore: 0 }] };
+      : { classGroupName: id === "jss1" ? "JSS 1" : "JSS 2", subjectName: "Mathematics", classGroupId: id, subjectId: "math", academicTermId: "term", isComplete: false, configuredWeightTotal: 10, assessments: [{ assessmentId:"assessment", type:"Test", title:"Quiz", maximumScore:20, weightPercentage:10 }], students: [{ studentId: id, studentName: id === "jss1" ? "Ada One" : "Bola Two", admissionNumber: id, scores: [], totalWeightedScore: 0 }] };
     return { ok: true, status: 200, json: async () => data };
   };
   const setup = { terms: [{ id: "term", name: "Term" }], classes: [{ id: "jss1", name: "JSS 1", academicLevelName: "Junior" }, { id: "jss2", name: "JSS 2", academicLevelName: "Junior" }], subjects: [{ id: "math", name: "Mathematics" }] };
@@ -41,6 +41,8 @@ test("assessment workspace requests and renders the selected Mathematics class r
       await act(async () => { root.render(React.createElement(compiled.exports.AssessmentWorkspace, { key: id, setup, allowedPairs: pairs, initialSelection: { classGroupId: id, subjectId: "math" }, allowDelete: false })); });
       assert.match(document.body.textContent, new RegExp(expected));
       assert.doesNotMatch(document.body.textContent, new RegExp(absent));
+      assert.match(document.body.textContent, /No active Exam component is configured/);
+      assert.match(document.body.textContent, /Weighted subtotal/);
       assert.ok(requested.some(([path, classId, subjectId]) => path === "/api/assessments/gradebook" && classId === id && subjectId === "math"));
     }
   } finally {

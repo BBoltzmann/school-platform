@@ -214,6 +214,10 @@ public static class AssessmentEndpoints
                 {
                     return Results.Forbid();
                 }
+                catch (AssessmentScoreConflictException exception)
+                {
+                    return Results.Conflict(new { error = exception.Message });
+                }
                 catch (Exception exception)
                     when (
                         exception is

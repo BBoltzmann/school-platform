@@ -67,3 +67,19 @@ test('suggestions are preselected but never submitted without administrator conf
     assert.equal(JSON.parse(sent.opts.body).groups[0].choices[0].confirmed, true);
   });
 });
+
+test('readiness identifies a missing exam component for each affected subject', async () => {
+  const Workspace = component('assessment-readiness-workspace.tsx', 'AssessmentReadinessWorkspace');
+  const rows = ['Digital Technology', 'Fictional Science'].map((subjectName, index) => ({
+    classGroupId: 'c', className: 'SS2', subjectId: `subject-${index}`, subjectName,
+    readiness: { reasons: ['missing_exam_component'], activeStudents: 3, eligibleStudents: 3, componentCount: 1, configuredWeightTotal: 100 },
+  }));
+  await mount(React.createElement(Workspace, { setup, tenantSlug: 'school' }), async () => response({
+    groups: [], assignments: rows, academicTermId: 't', academicSessionId: 's', termName: 'First Term', sessionName: 'Session',
+  }), async () => {
+    assert.match(document.body.textContent, /Digital Technology/);
+    assert.match(document.body.textContent, /Fictional Science/);
+    assert.equal(document.body.textContent.match(/No active Exam component/g)?.length, 2);
+    assert.equal([...document.querySelectorAll('a')].filter(a => a.textContent === 'Configure assessment components').length, 2);
+  });
+});

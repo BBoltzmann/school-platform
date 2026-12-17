@@ -7,6 +7,9 @@ using Npgsql;
 using SchoolPlatform.Application.Academics;
 using SchoolPlatform.Application.Timetabling;
 using SchoolPlatform.Domain.Academics;
+using SchoolPlatform.Domain.Assessments;
+using SchoolPlatform.Domain.Audit;
+using SchoolPlatform.Domain.Students;
 using SchoolPlatform.Domain.Tenancy;
 using SchoolPlatform.Domain.Timetabling;
 
@@ -133,6 +136,28 @@ public sealed class PostgresTimetableTests
         Assert.Equal(2, await db.ClassSubjects.CountAsync(x => x.ClassGroupId == fixture.ClassId));
     }
     [PostgresTimetableFact]
+    public async Task InactiveCatalogSubjectRemainsVisibleAndUnchangedWhenOtherOfferingsAreSaved()
+    {
+        await using var fixture = new PostgresTimetableFixture();
+        await fixture.InitializeAsync(members: 2);
+        await using var db = fixture.Open();
+        var group = await db.ClassGroups.SingleAsync(x => x.Id == fixture.ClassId);
+        group.SetSubjectOfferingMode(true);
+        await db.SaveChangesAsync();
+        var inactive = fixture.SubjectIds[1];
+        await db.Subjects.Where(x => x.Id == inactive).ExecuteUpdateAsync(set => set.SetProperty(x => x.IsActive, false));
+        var service = new SchoolPlatform.Infrastructure.Academics.ClassSubjectService(db, fixture);
+        var initial = await service.GetAsync(fixture.ClassId);
+        var row = Assert.Single(initial.Catalog, x => x.SubjectId == inactive);
+        Assert.False(row.IsActive);
+        Assert.True(row.OfferingEnabled);
+        Assert.DoesNotContain(initial.Subjects, x => x.SubjectId == inactive);
+        await service.SetAsync(fixture.ClassId, new SetClassSubjectsRequest([fixture.SubjectIds[0]]));
+        Assert.True(await db.ClassSubjects.Where(x => x.ClassGroupId == fixture.ClassId && x.SubjectId == inactive).Select(x => x.IsActive).SingleAsync());
+        Assert.True(await db.ParallelSubjectGroups.Where(x => x.Id == fixture.GroupId).Select(x => x.IsActive).SingleAsync());
+    }
+
+    [PostgresTimetableFact]
     public async Task MigrationPreservesRowsAcrossAllThreeFeatureMigrations()
     {
         await using var fixture = new PostgresTimetableFixture();
@@ -140,13 +165,40 @@ public sealed class PostgresTimetableTests
         await using var db = fixture.Open();
         var timetableId = Guid.NewGuid();
         var entryId = Guid.NewGuid();
+        var studentId = await db.Students.Select(x => x.Id).SingleAsync();
+        var enrollmentId = Guid.NewGuid();
+        var assessmentId = Guid.NewGuid();
+        var scoreId = Guid.NewGuid();
+        var teacherCommentId = Guid.NewGuid();
+        var principalCommentId = Guid.NewGuid();
+        var detailId = Guid.NewGuid();
+        var gradeKeyId = Guid.NewGuid();
+        var teacherAction = $"report.teacher_comment:{fixture.TermId:N}:{fixture.ClassId:N}";
+        var principalAction = $"report.principal_comment:{fixture.TermId:N}:{fixture.ClassId:N}";
+        var detailsAction = $"report.student_details:{fixture.TermId:N}:{fixture.ClassId:N}";
+        const string teacherJson = "\"Fictional teacher comment\"";
+        const string principalJson = "\"Fictional principal comment\"";
+        const string gradeKeyJson = "[{\"Minimum\":70,\"Grade\":\"A1\",\"Description\":\"Fictional\"},{\"Minimum\":0,\"Grade\":\"F9\",\"Description\":\"Fictional\"}]";
+        const string detailsJson = "{\"SchoolOpened\":100,\"Present\":98,\"Absent\":2,\"Ratings\":{\"Neatness\":3}}";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO student_enrollments ("Id", "TenantId", "StudentId", "AcademicSessionId", "AcademicLevelId", "ClassGroupId", "EnrollmentDate", "IsCurrent", "IsActive", "CreatedAtUtc")
+            SELECT {enrollmentId}, {fixture.TenantId}, {studentId}, {fixture.SessionId}, "AcademicLevelId", "Id", DATE '2026-09-01', TRUE, TRUE, {DateTime.UtcNow}
+            FROM class_groups WHERE "Id" = {fixture.ClassId};
+            INSERT INTO academic_assessments ("Id", "TenantId", "AcademicSessionId", "AcademicTermId", "ClassGroupId", "SubjectId", "Type", "Title", "MaximumScore", "WeightPercentage", "SortOrder", "IsActive", "CreatedAtUtc")
+            VALUES ({assessmentId}, {fixture.TenantId}, {fixture.SessionId}, {fixture.TermId}, {fixture.ClassId}, {fixture.SubjectIds[0]}, 'Test', 'Fictional historical mark', 20, 40, 1, TRUE, {DateTime.UtcNow});
+            INSERT INTO academic_assessment_scores ("Id", "TenantId", "AcademicAssessmentId", "StudentId", "RawScore", "UpdatedAtUtc", "CreatedAtUtc")
+            VALUES ({scoreId}, {fixture.TenantId}, {assessmentId}, {studentId}, 17, {DateTime.UtcNow}, {DateTime.UtcNow});
+            INSERT INTO audit_logs ("Id", "TenantId", "Action", "EntityType", "EntityId", "NewValuesJson", "CreatedAtUtc") VALUES
+            ({teacherCommentId}, {fixture.TenantId}, {teacherAction}, 'StudentReport', {studentId}, CAST({teacherJson} AS jsonb), {DateTime.UtcNow}),
+            ({principalCommentId}, {fixture.TenantId}, {principalAction}, 'StudentReport', {studentId}, CAST({principalJson} AS jsonb), {DateTime.UtcNow}),
+            ({detailId}, {fixture.TenantId}, {detailsAction}, 'StudentReport', {studentId}, CAST({detailsJson} AS jsonb), {DateTime.UtcNow}),
+            ({gradeKeyId}, {fixture.TenantId}, 'report.grade_scale.configured', 'AcademicTerm', {fixture.TermId}, CAST({gradeKeyJson} AS jsonb), {DateTime.UtcNow});
             INSERT INTO generated_timetables ("Id", "TenantId", "AcademicSessionId", "AcademicTermId", "GeneratedAtUtc", "CreatedAtUtc")
             VALUES ({timetableId}, {fixture.TenantId}, {fixture.SessionId}, {fixture.TermId}, {DateTime.UtcNow}, {DateTime.UtcNow});
             INSERT INTO generated_timetable_entries ("Id", "TenantId", "GeneratedTimetableId", "ClassGroupId", "SubjectId", "StaffMemberId", "DayOfWeek", "PeriodNumber", "StartTime", "EndTime", "CreatedAtUtc")
             VALUES ({entryId}, {fixture.TenantId}, {timetableId}, {fixture.ClassId}, {fixture.SubjectIds[0]}, {fixture.TeacherIds[0]}, 1, 1, TIME '08:00', TIME '09:00', {DateTime.UtcNow});
             """);
-        string[] tables = ["tenants", "campuses", "academic_sessions", "academic_terms", "academic_levels", "class_groups", "subjects", "class_subjects", "class_subject_requirements", "teaching_assignments", "staff_members", "students", "timetable_settings", "timetable_days", "generated_timetables", "generated_timetable_entries"];
+        string[] tables = ["tenants", "campuses", "academic_sessions", "academic_terms", "academic_levels", "class_groups", "subjects", "class_subjects", "class_subject_requirements", "teaching_assignments", "staff_members", "students", "student_enrollments", "academic_assessments", "academic_assessment_scores", "audit_logs", "timetable_settings", "timetable_days", "generated_timetables", "generated_timetable_entries"];
         async Task<string> Snapshot(string table)
         {
             await db.Database.OpenConnectionAsync();
@@ -157,6 +209,7 @@ public sealed class PostgresTimetableTests
                 "academic_terms" => "ARRAY['FirstHalfWeight','SecondHalfWeight','FinalExamWeight','FirstHalfDueDate','MidtermBreakStartDate','ResumeDate','MidtermReportDueDate','SecondHalfDueDate','FinalExamDueDate','FinalReportDueDate']",
                 "generated_timetables" => "ARRAY['VersionNumber','IsActive','ActivatedAtUtc','SupersededAtUtc']",
                 "generated_timetable_entries" => "ARRAY['ParallelSubjectGroupId','ParallelOccurrenceId']",
+                "academic_assessment_scores" => "ARRAY['IsVoided','VoidedAtUtc','VoidedByUserId','VoidReason']",
                 _ => "ARRAY[]::text[]"
             };
             command.CommandText = $"SELECT COALESCE(jsonb_agg(to_jsonb(t) - {excluded} ORDER BY t.\"Id\")::text, '[]') FROM {table} t";
@@ -170,6 +223,12 @@ public sealed class PostgresTimetableTests
             Assert.Equal(migration, (await db.Database.GetAppliedMigrationsAsync()).Last());
             foreach (var table in tables) Assert.Equal(before[table], await Snapshot(table));
         }
+        var preservedScore = await db.AcademicAssessmentScores.AsNoTracking().SingleAsync(x => x.Id == scoreId);
+        Assert.Equal(17m, preservedScore.RawScore);
+        Assert.False(preservedScore.IsVoided);
+        Assert.Equal(studentId, preservedScore.StudentId);
+        Assert.True(await db.StudentEnrollments.AnyAsync(x => x.Id == enrollmentId && x.StudentId == studentId && x.IsActive));
+        Assert.Equal(4, await db.AuditLogs.CountAsync(x => x.Id == teacherCommentId || x.Id == principalCommentId || x.Id == detailId || x.Id == gradeKeyId));
         var timetable = await db.GeneratedTimetables.SingleAsync();
         Assert.Equal(timetableId, timetable.Id);
         Assert.True(timetable.IsActive);
@@ -180,6 +239,44 @@ public sealed class PostgresTimetableTests
         Assert.Null(entry.ParallelOccurrenceId);
         Assert.Empty(await db.ParallelSubjectGroups.ToListAsync());
         Assert.Contains(await db.Subjects.ToListAsync(), x => x.Name == "History/Geography");
+    }
+
+    [PostgresTimetableFact]
+    public async Task IndividualOfferingMigrationPreservesLegacyChoicesAndUnconfirmedMarks()
+    {
+        // Roll back only the new, reversible table in this random disposable DB,
+        // seed genuine pre-change records, then apply the forward migration.
+        await using var fixture = new PostgresTimetableFixture();
+        await fixture.InitializeAsync(members: 2);
+        await using var db = fixture.Open();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261217070000_AddSchoolCashEntries");
+        var existing = await db.Students.SingleAsync();
+        var classroom = await db.ClassGroups.SingleAsync(x => x.Id == fixture.ClassId);
+        var unknown = new Student(fixture.TenantId, "LEGACY-UNKNOWN", "Fictional", null, "Unknown", new(2015, 1, 1), "Female", new(2026, 9, 1), null, null);
+        var chosen = new StudentParallelSubjectChoice(fixture.TenantId, existing.Id, fixture.SessionId, fixture.ClassId, fixture.GroupId!.Value, fixture.SubjectIds[0]);
+        var assessmentA = new AcademicAssessment(fixture.TenantId, fixture.SessionId, fixture.TermId, fixture.ClassId, fixture.SubjectIds[0], "Test", "Legacy A", 20, 100, 1);
+        var assessmentB = new AcademicAssessment(fixture.TenantId, fixture.SessionId, fixture.TermId, fixture.ClassId, fixture.SubjectIds[1], "Test", "Legacy B", 20, 100, 1);
+        var confirmedMark = new AcademicAssessmentScore(fixture.TenantId, assessmentA.Id, existing.Id, 17);
+        var unknownMark = new AcademicAssessmentScore(fixture.TenantId, assessmentB.Id, unknown.Id, 14);
+        var note = new AuditLog(fixture.TenantId, null, $"report.teacher_comment:{fixture.TermId:N}:{fixture.ClassId:N}", "StudentReport", existing.Id,
+            newValuesJson: "\"Fictional legacy note\"");
+        db.AddRange(unknown,
+            new StudentEnrollment(fixture.TenantId, existing.Id, fixture.SessionId, classroom.AcademicLevelId, fixture.ClassId, new(2026, 9, 1), true),
+            new StudentEnrollment(fixture.TenantId, unknown.Id, fixture.SessionId, classroom.AcademicLevelId, fixture.ClassId, new(2026, 9, 1), true),
+            chosen, assessmentA, assessmentB, confirmedMark, unknownMark, note);
+        await db.SaveChangesAsync();
+        var groupMembers = await db.ParallelSubjectGroupMembers.AsNoTracking().Where(x => x.ParallelSubjectGroupId == fixture.GroupId).Select(x => x.Id).OrderBy(x => x).ToArrayAsync();
+        await migrator.MigrateAsync();
+        db.ChangeTracker.Clear();
+        Assert.Equal(groupMembers, await db.ParallelSubjectGroupMembers.AsNoTracking().Where(x => x.ParallelSubjectGroupId == fixture.GroupId).Select(x => x.Id).OrderBy(x => x).ToArrayAsync());
+        var legacyChoice = Assert.Single(await db.StudentParallelSubjectChoices.AsNoTracking().ToListAsync());
+        Assert.Equal(chosen.Id, legacyChoice.Id);
+        Assert.Equal(fixture.SubjectIds[0], legacyChoice.SubjectId);
+        Assert.Equal(new[] { 14m, 17m }, (await db.AcademicAssessmentScores.AsNoTracking().Select(x => x.RawScore).ToArrayAsync()).OrderBy(x => x).ToArray());
+        Assert.Equal(note.NewValuesJson, (await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Id == note.Id)).NewValuesJson);
+        Assert.Equal(2, await db.StudentEnrollments.CountAsync());
+        Assert.Empty(await db.Set<StudentSubjectOfferingChange>().ToListAsync());
     }
 
     [PostgresTimetableFact] public Task TwoMemberParallelGeneration() => AssertParallel(2);

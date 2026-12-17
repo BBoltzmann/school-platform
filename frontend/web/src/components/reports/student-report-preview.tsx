@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Printer, RefreshCcw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { finalSubjectResult } from "@/lib/reports/report-card-data";
 
 type Mark = {
   assessmentId: string;
@@ -33,6 +34,7 @@ type Subject = {
 };
 type Report = {
   studentId: string;
+  historyUnconfirmed: boolean;
   studentName: string;
   admissionNumber: string;
   status: string;
@@ -42,6 +44,7 @@ type Report = {
   sessionName: string;
   academicTermId: string;
   academicTermName: string;
+  termEnds?: string | null;
   terms: { id: string; name: string }[];
   subjects: Subject[];
   totalSubjects: number;
@@ -73,17 +76,24 @@ type Report = {
   problems: string[];
   canGenerateOfficial: boolean;
   teacherComment?: string;
+  principalComment?: string;
+  teacherRevision: string | null;
+  detailsRevision: string | null;
+  principalRevision: string | null;
+  canEditPrincipalComment?: boolean;
   schoolOpened?: number | null;
   present?: number | null;
   absent?: number | null;
   ratings?: Record<string, number> | null;
   gradeBands?: { minimum: number; grade: string; description: string }[] | null;
+  gradeRevision: string | null;
   canConfigureGradeScale?: boolean;
   canEditComment?: boolean;
 };
 
-const ratingKeys = ["Neatness", "Politeness", "Cooperation with others", "Health", "Attitude to school work",
-  "Attentiveness", "Relationship with teachers", "Verbal fluency", "Games", "Sports"];
+const ratingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others", "Leadership", "Helping others",
+  "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance", "Speaking/writing", "Relationship with teachers",
+  "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills"];
 const attendanceKeys = { schoolOpened:"Times school opened", present:"Times present", absent:"Times absent" } as const;
 
 function scoreText(value: number | null, maximum: number) {
@@ -111,6 +121,7 @@ export function StudentReportPreview({
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [gradeText, setGradeText] = useState("");
   const [comment, setComment] = useState("");
+  const [principalComment, setPrincipalComment] = useState("");
   const [saving, setSaving] = useState(false);
   const [choices, setChoices] = useState<Record<string, string>>({});
 
@@ -126,6 +137,7 @@ export function StudentReportPreview({
         setReport(result as Report);
         const r = result as Report;
         setComment(r.teacherComment ?? "");
+        setPrincipalComment(r.principalComment ?? "");
         setAttendance({schoolOpened:String(r.schoolOpened ?? ""),present:String(r.present ?? ""),absent:String(r.absent ?? "")});
         setRatings(r.ratings ?? {});
         setGradeText(r.gradeBands?.map(b=>`${b.minimum},${b.grade},${b.description}`).join("\n") ?? "");
@@ -151,7 +163,7 @@ export function StudentReportPreview({
   }, [load, termId]);
 
   function saveChoice() {
-    router.push(`/app/${encodeURIComponent(tenantSlug)}/assessments/readiness`);
+    router.push(`/app/${encodeURIComponent(tenantSlug)}/students/${encodeURIComponent(id)}#subject-offerings`);
   }
 
   async function correctMark(assessmentId: string, action: "void" | "restore") {
@@ -182,7 +194,8 @@ export function StudentReportPreview({
     setError(null);
     try {
       const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview?academicTermId=${encodeURIComponent(report.academicTermId)}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment, details: {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment, checkRevision: true, expectedTeacherRevision: report.teacherRevision,
+          expectedDetailsRevision: report.detailsRevision, details: {
           ...Object.fromEntries(Object.entries(attendance).map(([key,value])=>[key,value === "" ? null : Number(value)])),
           ratings: Object.fromEntries(Object.entries(ratings).filter(([,value])=>value>0)),
         } }),
@@ -190,6 +203,20 @@ export function StudentReportPreview({
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save teacher comment.");
       await load(report.academicTermId, new AbortController().signal);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save teacher comment."); }
+    finally { setSaving(false); }
+  }
+
+  async function savePrincipalComment() {
+    if (!report) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview?academicTermId=${encodeURIComponent(report.academicTermId)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ principalComment, checkRevision: true, expectedPrincipalRevision: report.principalRevision }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save principal comment.");
+      await load(report.academicTermId, new AbortController().signal);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save principal comment."); }
     finally { setSaving(false); }
   }
 
@@ -205,7 +232,7 @@ export function StudentReportPreview({
         return { minimum:Number(minimum), grade:grade.trim(), description:description.join(",").trim() };
       });
       const reply = await fetch(`/api/reports/terms/${report.academicTermId}/grade-scale`, {
-        method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(bands),
+        method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({ bands, checkRevision: true, expectedRevision: report.gradeRevision }),
       });
       if (!reply.ok) throw new Error((await reply.json().catch(()=>({}))).error ?? "Unable to save the grade key.");
       await load(report.academicTermId,new AbortController().signal);
@@ -260,7 +287,7 @@ export function StudentReportPreview({
             {!pathname.includes("/teacher/") && <a href={classPdfUrl} target="_blank" rel="noopener noreferrer">Generate class PDF</a>}
           </div>
           {report.canEditComment && <div className="mt-4">
-            <label htmlFor="report-teacher-comment" className="block text-sm font-medium">Class Teacher’s Comment</label>
+            <label htmlFor="report-teacher-comment" className="block text-sm font-medium">Class Teacher’s Comment / Observation</label>
             <textarea id="report-teacher-comment" className="my-2 block w-full rounded-md border p-2" rows={3}
               maxLength={1200} value={comment} onChange={event => setComment(event.target.value)} />
             <details className="my-3">
@@ -272,14 +299,21 @@ export function StudentReportPreview({
                 {ratingKeys.map(key=><label key={key} className="text-sm">{key}
                   <select className="block w-full rounded border p-1" value={ratings[key] ?? 0}
                     onChange={event=>setRatings(previous=>({...previous,[key]:Number(event.target.value)}))}>
-                    <option value={0}>Not recorded</option><option>1</option><option>2</option><option>3</option>
+                    <option value={0}>Not recorded</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
                   </select></label>)}
               </div>
             </details>
             <Button variant="outline" onClick={() => void saveComment()} disabled={saving}>Save teacher comment and details</Button>
           </div>}
+          {report.canEditPrincipalComment && <div className="mt-4">
+            <label htmlFor="report-principal-comment" className="block text-sm font-medium">Principal’s Comment / Observation</label>
+            <textarea id="report-principal-comment" className="my-2 block w-full rounded-md border p-2" rows={3}
+              maxLength={1200} value={principalComment} onChange={event => setPrincipalComment(event.target.value)} />
+            <Button variant="outline" onClick={() => void savePrincipalComment()} disabled={saving}>Save principal comment</Button>
+          </div>}
           {report.canConfigureGradeScale && <details className="mt-3">
-            <summary className="cursor-pointer text-sm">Configure grade key for this term</summary>
+            <summary className="cursor-pointer text-sm">Configure school-wide grade key for this term</summary>
+            <p className="mt-2 text-xs text-muted-foreground">Changes apply to every class in this term. Check the school-approved cutoffs before saving.</p>
             <label className="mt-2 block text-sm" htmlFor="report-grade-key">One band per line: minimum percentage, grade, interpretation</label>
             <textarea id="report-grade-key" className="my-2 block w-full rounded border p-2" rows={5}
               value={gradeText} onChange={event=>setGradeText(event.target.value)} />
@@ -293,6 +327,7 @@ export function StudentReportPreview({
               <h2 className="mt-2 text-xl font-semibold">{report.studentName}</h2>
               <p className="text-sm">{report.admissionNumber} · {report.className} · {report.status}</p>
               <p className="mt-1 text-sm text-muted-foreground">{report.sessionName} · {report.academicTermName}</p>
+              <p className="text-sm">This term ends: {report.termEnds ?? "Not configured"}</p>
             </div>
             <div className="print:hidden">
               <label className="block text-xs font-medium" htmlFor="report-term">Academic term</label>
@@ -334,8 +369,8 @@ export function StudentReportPreview({
             labelled Midterm or Final. An approved report and guardian publication remain unavailable.</p>
         </section>
         {report.parallelGroups.length > 0 && <section className="rounded-lg border p-4 print:hidden">
-          <h3 className="font-semibold">Individual parallel-subject selections</h3>
-          <p className="mt-1 text-sm text-muted-foreground">Select only the subject this student actually takes in each timetable group. Existing marks are not altered.</p>
+          <h3 className="font-semibold">Timetable groups and legacy choices</h3>
+          <p className="mt-1 text-sm text-muted-foreground">Timetable groups do not limit individual subjects. Manage each subject independently; existing marks are not altered.</p>
           {report.parallelGroups.map(group => <div key={group.groupId} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
             <span className="min-w-44 text-sm font-medium">{group.groupName}</span>
             <select className="rounded-md border bg-background p-2 text-sm" aria-label={`Subject choice for ${group.groupName}`}
@@ -346,7 +381,7 @@ export function StudentReportPreview({
               {group.options.map(option => <option key={option.subjectId} value={option.subjectId}>{option.subjectName}</option>)}
             </select>
             {report.canManageSubjectChoices && <Button size="sm" variant="outline" disabled={saving}
-              onClick={saveChoice}>Review choice and score evidence</Button>}
+              onClick={saveChoice}>Manage individual subjects</Button>}
             {!group.selectedSubjectId && <span className="text-xs text-amber-700">Needs confirmation</span>}
           </div>)}
         </section>}
@@ -372,6 +407,16 @@ export function StudentReportPreview({
               onClick={() => void correctMark(mark.academicAssessmentId, "restore")}>Restore mark</Button>}
           </div>)}
         </section>}
+        <section className="rounded-lg border p-4" aria-label="Final report calculation">
+          <h3 className="font-semibold">Final report calculation</h3>
+          <p className="mt-1 text-xs text-muted-foreground">A final total requires a configured Exam, all marks and 100% total weight. Review assessment types rather than inferring them from titles.</p>
+          {report.historyUnconfirmed ? <p className="mt-2 text-sm">Historical subject membership is unavailable for this period.</p> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Subject</th><th>CA</th><th>Exam</th><th>Total / 100</th><th>Grade</th></tr></thead>
+            <tbody>{report.subjects.map(subject => {
+              const result = finalSubjectResult(subject.assessments);
+              const grade = result.total === null ? null : [...(report.gradeBands ?? [])].sort((a,b)=>b.minimum-a.minimum).find(b=>result.total! >= b.minimum)?.grade;
+              return <tr key={subject.subjectId}><td>{subject.subjectName}</td><td>{result.ca ?? "—"}</td><td>{result.exam ?? "—"}</td><td>{result.total ?? "Incomplete"}</td><td>{grade ?? "—"}</td></tr>;
+            })}</tbody></table></div>}
+        </section>
         <section className="break-inside-avoid rounded-lg border p-4 print:border-black print:p-2">
           <h3 className="font-semibold">Provisional midterm performance</h3>
           <p className="mt-1 text-xs text-muted-foreground">Projected grades require all configured first-half marks. A missing score is never zero.</p>

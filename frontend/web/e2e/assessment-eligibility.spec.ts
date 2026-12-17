@@ -6,7 +6,7 @@ import { join } from "node:path";
 const fixture = JSON.parse(readFileSync(join(process.cwd(), "e2e/fixture.json"), "utf8"));
 const api = process.env.E2E_API_URL ?? "http://127.0.0.1:5221";
 
-test("legacy score entry, empty-state explanation, reviewed choices and export", async ({ browser, request }) => {
+test("legacy marks require confirmed choices before entry, remain visible, and export", async ({ browser, request }) => {
   test.setTimeout(120_000);
   expect(new URL(api).hostname).toMatch(/^(127\.0\.0\.1|localhost)$/);
   const login = await request.post(`${api}/api/auth/login`, { data: { email: fixture.adminEmail, password: fixture.adminPassword, tenantSlug: fixture.tenant } });
@@ -32,14 +32,15 @@ test("legacy score entry, empty-state explanation, reviewed choices and export",
   const assessment = await post('/api/assessments', { academicTermId: fixture.term, classGroupId: class2, subjectId: fixture.subject, type: 'Test', title: `Legacy entry ${suffix}`, maximumScore: 20, weightPercentage: 20 });
   const before = await get(`/api/assessments/${assessment.id}/scores`);
   const scoredPupil = before.students.find((s: { studentName: string }) => !s.studentName.includes('Unresolved'));
-  await put(`/api/assessments/${assessment.id}/scores`, { scores: [{ studentId: scoredPupil.studentId, rawScore: 12 }] });
+  await put(`/api/assessments/${assessment.id}/scores`, { expectedRevision: before.revision, scores: [{ studentId: scoredPupil.studentId, rawScore: 12 }] });
   const offered = await put(`/api/academics/classes/${class2}/subjects`, { subjectIds: [fixture.subject, alternative.id] });
   await put(`/api/timetable/classes/${class2}/requirements`, { requirements: [{ subjectId: fixture.subject, periodsPerWeek: 3 }, { subjectId: alternative.id, periodsPerWeek: 3 }] });
   const group = await post(`/api/academics/classes/${class2}/parallel-subject-groups`, { academicSessionId: setup.currentSession.id, displayName: `Review options ${suffix}`, classSubjectIds: offered.subjects.map((s: { id: string }) => s.id) });
   expect(group.isDraft).toBe(true);
   const sheet = await get(`/api/assessments/${assessment.id}/scores`);
-  expect(sheet.students).toHaveLength(1);
-  expect(sheet.students[0].studentId).toBe(scoredPupil.studentId);
+  expect(sheet.students).toHaveLength(0);
+  const legacyGradebook = await get(`/api/assessments/gradebook?academicTermId=${fixture.term}&classGroupId=${class2}&subjectId=${fixture.subject}`);
+  expect(legacyGradebook.students.find((s: { studentId: string }) => s.studentId === scoredPupil.studentId).scores[0].rawScore).toBe(12);
   expect(sheet.readiness.reasons).toContain('missing_parallel_choices');
 
   const teacher = await browser.newContext(); const page = await teacher.newPage();
@@ -48,11 +49,7 @@ test("legacy score entry, empty-state explanation, reviewed choices and export",
   await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${class2}&subjectId=${fixture.subject}`);
   const assessmentCard = page.locator('div.p-5').filter({ has: page.getByText(assessment.title, { exact: true }) }).filter({ has: page.getByRole('button', { name: 'Enter Scores' }) });
   await assessmentCard.getByRole('button', { name: 'Enter Scores' }).click();
-  await expect(page.locator('input[id^="mobile-score-"]')).toHaveCount(1);
-  await expect(page.locator('input[id^="mobile-score-"]')).toHaveValue('12');
-  await page.locator('input[id^="mobile-score-"]').fill('14');
-  await page.getByRole('button', { name: 'Save Scores' }).first().click();
-  await expect(page.getByText('Scores saved.')).toBeVisible();
+  await expect(page.locator('input[id^="mobile-score-"]')).toHaveCount(0);
   await expect(page.getByText(/student choice\(s\) need administrator review/)).toBeVisible();
   await page.goto(`/app/${fixture.tenant}/teacher/assessments?classGroupId=${class1}&subjectId=${fixture.subject}`);
   await expect(page.locator('select').nth(1)).toHaveValue(class1);
@@ -72,13 +69,58 @@ test("legacy score entry, empty-state explanation, reviewed choices and export",
   await adminPage.getByRole('button', { name: 'Save confirmed choices' }).click();
   await expect(adminPage.getByText('Reviewed choices saved. Existing scores were preserved.')).toBeVisible();
   const after = await get(`/api/assessments/${assessment.id}/scores`);
-  expect(after.students[0].rawScore).toBe(14);
+  expect(after.students[0].rawScore).toBe(12);
   expect(after.students).toHaveLength(1);
   const report = await get(`/api/assessments/readiness/report?academicTermId=${fixture.term}`);
   expect(report.groups.find((g: { groupId: string }) => g.groupId === group.id).unresolvedStudents).toBeGreaterThan(0);
+  // Grades are based only on the saved term key, never a hard-coded A–F scale.
+  const previewPath = `/api/students/${scoredPupil.studentId}/report-preview?academicTermId=${fixture.term}`;
+  const withoutKey = await get(previewPath);
+  expect(withoutKey.gradeBands).toBeNull();
+  expect(withoutKey.subjects.find((s: { subjectId:string }) => s.subjectId === fixture.subject).projectedGrade).toBeNull();
+  const scaleSave = await request.put(`${api}/api/reports/terms/${fixture.term}/grade-scale`, { headers, data: {
+    checkRevision:true, expectedRevision:withoutKey.gradeRevision,
+    bands:[{minimum:70,grade:'A1',description:'Fictional'},{minimum:0,grade:'F9',description:'Fictional'}],
+  } });
+  expect(scaleSave.status()).toBe(204);
+  const withKey = await get(previewPath);
+  expect(withKey.subjects.find((s: { subjectId:string }) => s.subjectId === fixture.subject).projectedGrade).toBe('F9');
   const exported = await page.request.get(`/api/assessments/gradebook/export?academicTermId=${fixture.term}&classGroupId=${class2}&subjectId=${fixture.subject}`);
   expect(exported.ok()).toBeTruthy();
   expect(exported.headers()['content-type']).toContain('spreadsheetml');
   expect((await exported.body()).subarray(0, 2).toString()).toBe('PK');
+
+  // One pupil independently takes both timetable-group members. Removing A
+  // must not change B, the other pupil, or the group and historical marks.
+  const otherPupil = before.students.find((s: { studentId: string }) => s.studentId !== scoredPupil.studentId);
+  const subjectPath = `/api/students/${scoredPupil.studentId}/subject-offerings`;
+  const otherPath = `/api/students/${otherPupil.studentId}/subject-offerings`;
+  const selection = await get(`${subjectPath}?termId=${fixture.term}`);
+  const otherBefore = await get(`${otherPath}?termId=${fixture.term}`);
+  const groupsBefore = await get(`/api/academics/classes/${class2}/parallel-subject-groups?academicSessionId=${setup.currentSession.id}`);
+  async function select(subjectId: string, value: 'Include' | 'Exclude', revision: string | null, acknowledgeMarks = false) {
+    return post(subjectPath, { enrollmentId: selection.enrollmentId, academicTermId: fixture.term, subjectId,
+      selection: value, expectedRevision: revision, reason: 'Fictional individual subject decision', acknowledgeMarks });
+  }
+  const a = await select(fixture.subject, 'Include', null);
+  await select(alternative.id, 'Include', null);
+  const both = await get(`${subjectPath}?termId=${fixture.term}`);
+  expect(both.subjects.find((s: { id:string }) => s.id === fixture.subject).takes).toBe(true);
+  expect(both.subjects.find((s: { id:string }) => s.id === alternative.id).takes).toBe(true);
+  const bothReport = await get(`/api/students/${scoredPupil.studentId}/report-preview?academicTermId=${fixture.term}`);
+  expect(bothReport.subjects.map((s: { subjectId:string }) => s.subjectId)).toEqual(expect.arrayContaining([fixture.subject, alternative.id]));
+  await select(fixture.subject, 'Exclude', a.revision, true);
+  const updated = await get(`${subjectPath}?termId=${fixture.term}`);
+  expect(updated.subjects.find((s: { id:string }) => s.id === fixture.subject).takes).toBe(false);
+  expect(updated.subjects.find((s: { id:string }) => s.id === alternative.id).takes).toBe(true);
+  const revisedReport = await get(`/api/students/${scoredPupil.studentId}/report-preview?academicTermId=${fixture.term}`);
+  expect(revisedReport.subjects.map((s: { subjectId:string }) => s.subjectId)).not.toContain(fixture.subject);
+  expect(revisedReport.subjects.map((s: { subjectId:string }) => s.subjectId)).toContain(alternative.id);
+  expect(revisedReport.unmatchedRecordedSubjects.some((s: { subjectId:string }) => s.subjectId === fixture.subject)).toBe(true);
+  expect((await get(`/api/assessments/${assessment.id}/scores`)).students).toHaveLength(0);
+  expect((await get(`${otherPath}?termId=${fixture.term}`)).subjects).toEqual(otherBefore.subjects);
+  expect(await get(`/api/academics/classes/${class2}/parallel-subject-groups?academicSessionId=${setup.currentSession.id}`)).toEqual(groupsBefore);
+  expect((await get(`/api/assessments/gradebook?academicTermId=${fixture.term}&classGroupId=${class2}&subjectId=${fixture.subject}`))
+    .students.find((s: {studentId:string}) => s.studentId === scoredPupil.studentId).scores[0].rawScore).toBe(12);
   await teacher.close(); await admin.close();
 });

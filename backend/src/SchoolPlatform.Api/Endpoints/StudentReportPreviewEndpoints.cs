@@ -4,6 +4,7 @@ using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Infrastructure.Persistence;
 using SchoolPlatform.Infrastructure.Academics;
+using SchoolPlatform.Infrastructure.Assessments;
 
 namespace SchoolPlatform.Api.Endpoints;
 
@@ -11,19 +12,35 @@ public static class StudentReportPreviewEndpoints
 {
     public static void MapStudentReportPreviewEndpoints(WebApplication app)
     {
-        app.MapPut("/api/reports/terms/{termId:guid}/grade-scale", async (Guid termId, GradeBand[] bands,
+        app.MapPut("/api/reports/terms/{termId:guid}/grade-scale", async (Guid termId, GradeScaleInput input,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
         {
             if (!user.HasPermission("academics.configure")) return Results.Forbid();
             if (!await db.AcademicTerms.AnyAsync(x => x.TenantId == tenant.TenantId && x.Id == termId, ct)) return Results.NotFound();
-            if (bands.Length is < 1 or > 15 || bands.Any(b => b is null || b.Minimum < 0m || b.Minimum > 100m ||
+            if (input.CheckRevision != true) return Results.Conflict(new { error = "Reload the grade key before saving." });
+            var bands = input.Bands;
+            if (bands is null || bands.Length is < 1 or > 15 || bands.Any(b => b is null || b.Minimum < 0m || b.Minimum > 100m ||
                 string.IsNullOrWhiteSpace(b.Grade) || b.Grade.Length > 12 || string.IsNullOrWhiteSpace(b.Description) || b.Description.Length > 60) ||
                 bands.Select(b => b.Minimum).Distinct().Count() != bands.Length || !bands.Any(b => b.Minimum == 0m) ||
                 bands.Select(b => b.Grade.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bands.Length)
                 return Results.BadRequest(new { error = "Provide unique grade labels and lower boundaries covering zero through 100." });
-            db.AuditLogs.Add(new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
-                newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray())));
+            // Serialize first and subsequent key saves on a stable term row.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM academic_terms WHERE "TenantId" = {tenant.TenantId} AND "Id" = {termId} FOR UPDATE
+                    """, ct);
+            var previous = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenant.TenantId &&
+                x.Action == GradeScaleAction && x.EntityId == termId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.CreatedAtUtc }).FirstOrDefaultAsync(ct);
+            if (previous?.Id != input.ExpectedRevision)
+                return Results.Conflict(new { error = "The grade key changed. Reload it before saving." });
+            var entry = new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
+                newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray()));
+            entry.EnsureCreatedAfter(previous?.CreatedAtUtc);
+            db.AuditLogs.Add(entry);
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization();
 
@@ -165,12 +182,53 @@ public static class StudentReportPreviewEndpoints
             var commentScope = $"report.teacher_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
             var canEditComment = currentUser.HasPermission("students.update");
             var detailsScope = $"report.student_details:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            var principalScope = $"report.principal_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            // The existing role model has no principal or class-teacher designation.
+            // Keep principal sign-off restricted to academic administrators; don't infer it from an assignment.
+            var canEditPrincipalComment = currentUser.HasPermission("academics.configure");
             if (HttpMethods.IsPut(request.Method))
             {
-                if (!canEditComment || !academicTermId.HasValue) return Results.Forbid();
+                if (!academicTermId.HasValue) return Results.Forbid();
                 CommentInput? input;
                 try { input = await request.ReadFromJsonAsync<CommentInput>(cancellationToken); }
                 catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+                if (input?.PrincipalComment is not null && (!canEditPrincipalComment || input.Comment is not null || input.Details is not null))
+                    return Results.Forbid();
+                if (input?.PrincipalComment is null && !canEditComment) return Results.Forbid();
+                // Old clients cannot supply the revisions they loaded. Reject rather
+                // than silently overwrite a colleague's more recent work.
+                if (input?.CheckRevision != true)
+                    return Results.Conflict(new { error = "This form is out of date. Reload before saving report details." });
+                await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+                // Serialize first writes as well as updates, including two forms with null revisions.
+                if (database.Database.IsNpgsql())
+                    await database.Database.ExecuteSqlInterpolatedAsync($"""
+                        SELECT "Id" FROM students WHERE "TenantId" = {tenantId} AND "Id" = {studentId} FOR UPDATE
+                        """, cancellationToken);
+                async Task<ReportRevision?> LatestRevision(string action) => await database.AuditLogs.AsNoTracking()
+                    .Where(x => x.TenantId == tenantId && x.Action == action && x.EntityId == studentId)
+                    .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+                    .Select(x => new ReportRevision(x.Id, x.CreatedAtUtc)).FirstOrDefaultAsync(cancellationToken);
+                if (input.PrincipalComment is not null)
+                {
+                    var principalRevision = await LatestRevision(principalScope);
+                    if (principalRevision?.Id != input.ExpectedPrincipalRevision)
+                        return Results.Conflict(new { error = "Principal comment changed since this form was opened. Reload before saving." });
+                    if (input.PrincipalComment.Length > 1200 || input.PrincipalComment.Count(c => c == '\n') > 8)
+                        return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
+                    var principalChange = new AuditLog(tenantId, currentUser.UserId, principalScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.PrincipalComment.Trim()));
+                    principalChange.EnsureCreatedAfter(principalRevision?.CreatedAtUtc);
+                    database.AuditLogs.Add(principalChange);
+                    await database.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return Results.NoContent();
+                }
+                var teacherRevision = await LatestRevision(commentScope);
+                var detailsRevision = input.Details is null ? null : await LatestRevision(detailsScope);
+                if (teacherRevision?.Id != input.ExpectedTeacherRevision ||
+                    (input.Details is not null && detailsRevision?.Id != input.ExpectedDetailsRevision))
+                    return Results.Conflict(new { error = "Teacher comment or report details changed since this form was opened. Reload before saving." });
                 if (input?.Comment is null || input.Comment.Length > 1200 || input.Comment.Count(c => c == '\n') > 8)
                     return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
                 if (input.Details is { } details)
@@ -178,28 +236,40 @@ public static class StudentReportPreviewEndpoints
                     if (details.SchoolOpened is < 0 || details.Present is < 0 || details.Absent is < 0 ||
                         details.SchoolOpened is > 366 || details.Present is > 366 || details.Absent is > 366 ||
                         (details.SchoolOpened is int opened && ((details.Present ?? 0) + (details.Absent ?? 0) > opened)) ||
-                        (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 3)))
-                        return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 3." });
-                    database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
-                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(details)));
+                        (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 5)))
+                        return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 5." });
+                    var detailsChange = new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(details));
+                    detailsChange.EnsureCreatedAfter(detailsRevision?.CreatedAtUtc);
+                    database.AuditLogs.Add(detailsChange);
                 }
-                database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
-                    newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim())));
+                var teacherChange = new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
+                    newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim()));
+                teacherChange.EnsureCreatedAfter(teacherRevision?.CreatedAtUtc);
+                database.AuditLogs.Add(teacherChange);
                 await database.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return Results.NoContent();
             }
-            var commentJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            var commentRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == commentScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var teacherComment = commentJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentJson);
-            var detailsJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var teacherComment = commentRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentRow.NewValuesJson);
+            var principalRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == principalScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var principalComment = principalRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(principalRow.NewValuesJson);
+            var detailsRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == detailsScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var reportDetails = detailsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsJson);
-            var gradeJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var reportDetails = detailsRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsRow.NewValuesJson);
+            var gradeRow = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
                 x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
-                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
-            var gradeBands = gradeJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeJson);
+                .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
+            var gradeBands = gradeRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeRow.NewValuesJson);
+            string? ConfiguredGrade(decimal? percent) => percent.HasValue
+                ? gradeBands?.OrderByDescending(x => x.Minimum).FirstOrDefault(x => percent.Value >= x.Minimum)?.Grade
+                : null;
             var frozen = await SubjectOfferingHistory.GetSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
             var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
                 frozen?.Members is null;
@@ -218,10 +288,10 @@ public static class StudentReportPreviewEndpoints
             // A mark is evidence to REVIEW, not permission to auto-enrol a child.
             var memberRows = frozen?.Members ?? await database.ParallelSubjectGroupMembers.AsNoTracking()
                 .Where(m => m.TenantId == tenantId && m.ParallelSubjectGroup.TenantId == tenantId &&
-                    m.ParallelSubjectGroup.IsActive &&
+                    (m.ParallelSubjectGroup.IsActive || m.ParallelSubjectGroup.IsDraft) &&
                     m.ParallelSubjectGroup.AcademicSessionId == enrollment.AcademicSessionId &&
                     m.ParallelSubjectGroup.ClassGroupId == enrollment.ClassGroupId &&
-                    m.ClassSubject.IsActive && m.ClassSubject.ClassGroupId == enrollment.ClassGroupId)
+                    m.ClassSubject.TenantId == tenantId && m.ClassSubject.ClassGroupId == enrollment.ClassGroupId)
                 .Select(m => new SubjectOfferingHistory.ParallelMember(m.ParallelSubjectGroupId,
                     m.ParallelSubjectGroup.DisplayName, m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name))
                 .ToArrayAsync(cancellationToken);
@@ -231,30 +301,35 @@ public static class StudentReportPreviewEndpoints
                     x.ClassGroupId == enrollment.ClassGroupId)
                 .Select(x => new SubjectOfferingHistory.ParallelChoice(x.StudentId, x.ParallelSubjectGroupId, x.SubjectId))
                 .ToArrayAsync(cancellationToken);
-            var parallelGroups = memberRows.GroupBy(x => x.GroupId).Select(g => new
-            {
-                groupId = g.Key,
-                groupName = g.First().GroupName ?? "Parallel subject choice",
-                selectedSubjectId = groupChoices.Where(c => c.GroupId == g.Key &&
-                    g.Any(m => m.SubjectId == c.SubjectId)).Select(c => (Guid?)c.SubjectId).FirstOrDefault(),
-                options = g.GroupBy(m => m.SubjectId).Select(m => new
-                    { subjectId = m.Key, subjectName = m.First().SubjectName }).ToArray()
-            }).ToArray();
-            var offeredBeforeChoice = offeredSubjects.Select(x => x.Id).ToHashSet();
-            var hasUnresolvedElectives = parallelGroups.Any(g =>
-                !g.selectedSubjectId.HasValue || !offeredBeforeChoice.Contains(g.selectedSubjectId.Value));
-            var parallelIds = memberRows.Select(x => x.SubjectId).ToHashSet();
-            var selectedIds = parallelGroups.Where(g => g.selectedSubjectId.HasValue)
-                .Select(g => g.selectedSubjectId!.Value).ToHashSet();
-            offeredSubjects = offeredSubjects.Where(x =>
-                !parallelIds.Contains(x.Id) || selectedIds.Contains(x.Id)).ToList();
-
             var revisions = await database.Set<StudentSubjectOfferingChange>().AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.EnrollmentId == enrollment.Id && x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == chosen.Id)
                 .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).ToListAsync(cancellationToken);
             var latestRevisions = revisions.GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First().Selection);
-            offeredSubjects.RemoveAll(x => latestRevisions.GetValueOrDefault(x.Id) == "Exclude");
-            var individualIds = latestRevisions.Where(x => x.Value == "Include" && !parallelIds.Contains(x.Key)).Select(x => x.Key).ToArray();
+            var parallelGroups = memberRows.GroupBy(x => x.GroupId).Select(g =>
+            {
+                var choices = groupChoices.Where(c => c.GroupId == g.Key && g.Any(m => m.SubjectId == c.SubjectId))
+                    .Select(c => c.SubjectId).Distinct().ToArray();
+                return new {
+                    groupId = g.Key,
+                    groupName = g.First().GroupName ?? "Parallel subject group",
+                    selectedSubjectId = choices.Length == 1 ? (Guid?)choices[0] : null,
+                    options = g.GroupBy(m => m.SubjectId).Select(m => new
+                        { subjectId = m.Key, subjectName = m.First().SubjectName }).ToArray()
+                };
+            }).ToArray();
+            var offeredBeforeChoice = offeredSubjects.Select(x => x.Id).ToHashSet();
+            // A legacy choice resolves inherited members; explicit term selections
+            // resolve each member independently. Missing choices are never inferred
+            // from saved marks, and remain flagged for review.
+            var hasUnresolvedElectives = parallelGroups.Any(g => g.options.Any(option =>
+                latestRevisions.GetValueOrDefault(option.subjectId) is not ("Include" or "Exclude") &&
+                (!g.selectedSubjectId.HasValue ||
+                    (g.selectedSubjectId == option.subjectId && !offeredBeforeChoice.Contains(option.subjectId)))));
+            var parallelIds = memberRows.Select(x => x.SubjectId).ToHashSet();
+            offeredSubjects.RemoveAll(x => latestRevisions.GetValueOrDefault(x.Id) == "Exclude" ||
+                (parallelIds.Contains(x.Id) && latestRevisions.GetValueOrDefault(x.Id) != "Include" &&
+                 parallelGroups.Where(g => g.options.Any(o => o.subjectId == x.Id)).Any(g => g.selectedSubjectId != x.Id)));
+            var individualIds = latestRevisions.Where(x => x.Value == "Include").Select(x => x.Key).ToArray();
             offeredSubjects.AddRange(await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && individualIds.Contains(x.Id))
                 .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken));
 
@@ -287,12 +362,20 @@ public static class StudentReportPreviewEndpoints
                     x.AcademicSessionId == enrollment.AcademicSessionId &&
                     x.IsCurrent && x.IsActive && x.Student.IsActive)
                 .Select(x => x.StudentId).Distinct().ToListAsync(cancellationToken);
-            var classSelections = await database.StudentParallelSubjectChoices.AsNoTracking()
-                .Where(x => x.TenantId == tenantId && x.ClassGroupId == enrollment.ClassGroupId &&
-                    x.AcademicSessionId == enrollment.AcademicSessionId &&
-                    classStudentIds.Contains(x.StudentId))
-                .Select(x => new { x.StudentId, x.SubjectId, x.ParallelSubjectGroupId })
-                .ToListAsync(cancellationToken);
+            // Current peer calculations must use each student's independent
+            // selections. Closed-term peer placement/choices are not reliably
+            // reconstructible here, so do not publish a guessed average.
+            var peerSubjects = new Dictionary<Guid, HashSet<Guid>>();
+            if (chosen.EndDate >= DateOnly.FromDateTime(DateTime.UtcNow) && archived is null)
+            {
+                var changedIds = await database.Set<StudentSubjectOfferingChange>().AsNoTracking()
+                    .Where(x => x.TenantId == tenantId && x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == chosen.Id)
+                    .Select(x => x.SubjectId).Distinct().ToArrayAsync(cancellationToken);
+                var possibleSubjectIds = defaultIds.Concat(assessmentRows.Select(x => x.SubjectId)).Concat(changedIds).Distinct().ToArray();
+                foreach (var subjectId in possibleSubjectIds)
+                    peerSubjects[subjectId] = (await AssessmentEligibility.Eligible(database, tenantId, enrollment.AcademicSessionId,
+                        chosen.Id, enrollment.ClassGroupId, subjectId).Select(x => x.StudentId).ToArrayAsync(cancellationToken)).ToHashSet();
+            }
             var classScores = await database.AcademicAssessmentScores.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && !x.IsVoided &&
                     assessmentIds.Contains(x.AcademicAssessmentId) &&
@@ -326,9 +409,7 @@ public static class StudentReportPreviewEndpoints
                     var projected = complete && weight == checkpointWeight
                         ? Math.Round(items.Sum(x => x.WeightedContribution ?? 0m) * 100m / checkpointWeight,
                             2, MidpointRounding.AwayFromZero) : (decimal?)null;
-                    var isParallel = parallelIds.Contains(subject.Id);
-                    var peers = classStudentIds.Where(id => !isParallel ||
-                        classSelections.Any(c => c.StudentId == id && c.SubjectId == subject.Id)).ToArray();
+                    var peers = peerSubjects.GetValueOrDefault(subject.Id) ?? [];
                     var comparable = new List<decimal>();
                     if (weight == checkpointWeight && items.Length > 0)
                     {
@@ -345,15 +426,10 @@ public static class StudentReportPreviewEndpoints
                     }
                     decimal? classAverage = comparable.Count == 0 ? null :
                         Math.Round(comparable.Average(), 2, MidpointRounding.AwayFromZero);
-                    var grade = projected.HasValue ? Grade(projected.Value) : null;
-                    var advice = grade switch
-                    {
-                        "D" => "Parent/guardian: please contact the subject teacher to discuss an improvement plan.",
-                        "F" => "Parent/guardian: please arrange an urgent discussion with the subject teacher and an improvement plan.",
-                        "C" => "Further practice is recommended to improve this subject.",
-                        "A" or "B" => "Good progress at this provisional checkpoint.",
-                        _ => "Awaiting complete first-half assessment data."
-                    };
+                    var grade = ConfiguredGrade(projected);
+                    var advice = projected.HasValue
+                        ? "Provisional checkpoint; review progress with the subject teacher."
+                        : "Awaiting complete first-half assessment data.";
                     return new ReportSubjectResult(
                         subject.Id, subject.Name, recorded, missing, weight,
                         items.Sum(x => x.WeightedContribution ?? 0m),
@@ -434,13 +510,10 @@ public static class StudentReportPreviewEndpoints
             {
                 foreach (var peer in classStudentIds)
                 {
-                    // Compare overall outcomes only within the same selected
-                    // parallel-subject track; do not mix Chemistry and Accounting.
-                    if (!parallelGroups.All(g => g.selectedSubjectId.HasValue &&
-                        classSelections.Any(c => c.StudentId == peer &&
-                            c.ParallelSubjectGroupId == g.groupId && c.SubjectId == g.selectedSubjectId.Value)))
-                        continue;
-                    var peerSubjects = new List<decimal>();
+                    // Compare only classmates with the exact same individual subjects.
+                    var peerOffered = peerSubjects.Where(x => x.Value.Contains(peer)).Select(x => x.Key).ToHashSet();
+                    if (!peerOffered.SetEquals(subjects.Select(x => x.SubjectId))) continue;
+                    var peerResults = new List<decimal>();
                     foreach (var subject in subjects)
                     {
                         if (!subject.Assessments.All(a =>
@@ -449,10 +522,10 @@ public static class StudentReportPreviewEndpoints
                         foreach (var a in subject.Assessments)
                             obtained += classScoresLookup[(peer, a.AssessmentId)] /
                                 a.MaximumScore * a.WeightPercentage;
-                        peerSubjects.Add(obtained * 100m / firstHalfWeight);
+                        peerResults.Add(obtained * 100m / firstHalfWeight);
                     }
-                    if (peerSubjects.Count == subjects.Length)
-                        fullyComparablePeers.Add(peerSubjects.Average());
+                    if (peerResults.Count == subjects.Length)
+                        fullyComparablePeers.Add(peerResults.Average());
                 }
             }
             decimal? classOverallAverage = fullyComparablePeers.Count > 0
@@ -476,8 +549,15 @@ public static class StudentReportPreviewEndpoints
                 enrollment.IsActive,
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
+                termEnds = chosen.EndDate,
                 teacherComment,
+                teacherRevision = (Guid?)commentRow?.Id,
+                detailsRevision = (Guid?)detailsRow?.Id,
+                principalComment,
+                principalRevision = (Guid?)principalRow?.Id,
+                canEditPrincipalComment,
                 gradeBands,
+                gradeRevision = (Guid?)gradeRow?.Id,
                 schoolOpened = reportDetails?.SchoolOpened,
                 present = reportDetails?.Present,
                 absent = reportDetails?.Absent,
@@ -496,8 +576,7 @@ public static class StudentReportPreviewEndpoints
                 totalMissingMarks = subjects.Sum(x => x.MissingScores),
                 hasUnresolvedElectives,
                 parallelGroups,
-                canManageSubjectChoices = currentUser.HasPermission("students.update") ||
-                    currentUser.HasPermission("academics.configure"),
+                canManageSubjectChoices = currentUser.HasPermission("academics.configure"),
                 canCorrectScores = currentUser.HasPermission("students.update") ||
                     currentUser.HasPermission("teacher.subjects.read"),
                 voidedMarks = voidedMarks.Select(x => new {
@@ -506,7 +585,7 @@ public static class StudentReportPreviewEndpoints
                     subjectName = assessmentRows.First(a => a.Id == x.AcademicAssessmentId).SubjectName
                 }).ToArray(),
                 overallProjection,
-                overallProjectedGrade = overallProjection.HasValue ? Grade(overallProjection.Value) : null,
+                overallProjectedGrade = ConfiguredGrade(overallProjection),
                 classOverallAverage,
                 classOverallCount = fullyComparablePeers.Count,
                 overallDifferenceFromClass = overallProjection.HasValue && classOverallAverage.HasValue
@@ -527,13 +606,14 @@ public static class StudentReportPreviewEndpoints
 
     private const string GradeScaleAction = "report.grade_scale.configured";
     private sealed record GradeBand(decimal Minimum, string Grade, string Description);
-    private static readonly HashSet<string> RatingKeys = ["Neatness", "Politeness", "Cooperation with others", "Health",
-        "Attitude to school work", "Attentiveness", "Relationship with teachers", "Verbal fluency", "Games", "Sports"];
-    private sealed record CommentInput(string? Comment, ReportDetails? Details);
+    private sealed record GradeScaleInput(GradeBand[]? Bands, bool? CheckRevision, Guid? ExpectedRevision);
+    private static readonly HashSet<string> RatingKeys = ["Punctuality", "Neatness", "Politeness", "Honesty", "Cooperation with others",
+        "Leadership", "Helping others", "Emotional stability", "Health", "Attitude to school work", "Attentiveness", "Perseverance",
+        "Speaking/writing", "Relationship with teachers", "Handling tools", "Games", "Sports", "Drawing & painting", "Musical skills", "Verbal fluency"];
+    private sealed record ReportRevision(Guid Id, DateTime CreatedAtUtc);
+    private sealed record CommentInput(string? Comment, ReportDetails? Details, string? PrincipalComment,
+        bool? CheckRevision, Guid? ExpectedTeacherRevision, Guid? ExpectedDetailsRevision, Guid? ExpectedPrincipalRevision);
     private sealed record ReportDetails(int? SchoolOpened, int? Present, int? Absent, Dictionary<string, int>? Ratings);
-
-    private static string Grade(decimal percent) => percent >= 70m ? "A" :
-        percent >= 60m ? "B" : percent >= 50m ? "C" : percent >= 40m ? "D" : "F";
 
     private sealed record ReportSubject(Guid Id, string Name);
     private sealed record ReportAssessment(

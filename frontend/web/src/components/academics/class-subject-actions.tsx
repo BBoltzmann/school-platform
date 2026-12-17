@@ -18,6 +18,7 @@ export function ClassSubjectActions({ classGroup, subjects, academicSessionId }:
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [loadedSelection, setLoadedSelection] = useState<string[]>([]);
+  const [catalogFlags, setCatalogFlags] = useState<Record<string, boolean>>({});
   const [subjectLoadState, setSubjectLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [subjectLoadError, setSubjectLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -78,6 +79,7 @@ export function ClassSubjectActions({ classGroup, subjects, academicSessionId }:
       setSelected(nextSelection);
       setLoadedSelection(nextSelection);
       setPersistedSubjects(persisted.filter(subject => Boolean(subject.id)));
+      setCatalogFlags(Object.fromEntries((result.catalog ?? []).map((item: {subjectId: string; offeringEnabled: boolean}) => [item.subjectId, item.offeringEnabled])));
       setSubjectLoadState("ready");
     } catch (exception) {
       if (requestId !== subjectRequest.current) return;
@@ -190,7 +192,7 @@ export function ClassSubjectActions({ classGroup, subjects, academicSessionId }:
       setResettingGroups(false);
     }
   }
-  const offered = subjects.filter(x => x.isActive);
+  const offered = subjects;
   const addedCount = selected.filter(id => !loadedSelection.includes(id)).length;
   const removedCount = loadedSelection.filter(id => !selected.includes(id)).length;
   const changed = addedCount > 0 || removedCount > 0;
@@ -207,7 +209,7 @@ export function ClassSubjectActions({ classGroup, subjects, academicSessionId }:
         <DialogHeader><DialogTitle>Subjects Offered</DialogTitle><DialogDescription>{classGroup.name} · {classGroup.academicLevelName}</DialogDescription></DialogHeader>
         {subjectLoadState === "loading" && <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-4 text-sm text-muted-foreground"><LoaderCircle className="h-4 w-4 animate-spin" />Loading subjects currently offered…</div>}
         {subjectLoadState === "error" && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-3 text-sm text-red-700"><p>{subjectLoadError}</p><Button size="sm" variant="outline" className="mt-2" onClick={() => void loadSubjects()}>Retry</Button></div>}
-        {subjectLoadState === "ready" && <div className="max-h-80 space-y-2 overflow-y-auto">{offered.map(subject => { const checked = selected.includes(subject.id); return <label key={subject.id} className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm transition-colors ${checked ? "border-blue-300 bg-blue-50 text-blue-900" : ""}`}><input type="checkbox" checked={checked} disabled={saving} onChange={e => setSelected(current => e.target.checked ? [...current, subject.id] : current.filter(id => id !== subject.id))} />{subject.name} <span className={checked ? "text-blue-700" : "text-muted-foreground"}>{subject.code}</span></label>; })}</div>}
+        {subjectLoadState === "ready" && <div className="max-h-80 space-y-2 overflow-y-auto">{offered.map(subject => { const checked = subject.isActive ? selected.includes(subject.id) : Boolean(catalogFlags[subject.id]); return <label key={subject.id} className={`flex items-center gap-3 rounded-md border px-3 py-2 text-sm transition-colors ${checked ? "border-blue-300 bg-blue-50 text-blue-900" : ""}`}><input type="checkbox" checked={checked} disabled={saving || !subject.isActive} onChange={e => setSelected(current => e.target.checked ? [...current, subject.id] : current.filter(id => id !== subject.id))} /><span>{subject.name} <span className="text-muted-foreground">{subject.code} · {subject.isActive ? "Active" : "Inactive — reactivate in school subjects to change"} · {checked ? "Class offering enabled" : "Not offered"}</span></span></label>; })}</div>}
         {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
         {changed && subjectLoadState === "ready" && <p className="text-xs text-muted-foreground">{addedCount} added · {removedCount} removed. Deselected subjects are safely deactivated and historical records are preserved.</p>}
         <div className="flex justify-between"><Button variant="outline" onClick={resetSubjects} disabled={saving || subjectLoadState !== "ready"}>Reset Selected Subjects</Button><Button onClick={save} disabled={saving || subjectLoadState !== "ready" || !changed} className="bg-tenant-primary text-black">{saving && <LoaderCircle className="mr-2 h-4 w-4" />}{saving ? "Saving…" : "Save Subjects"}</Button></div>

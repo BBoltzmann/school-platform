@@ -69,6 +69,11 @@ public static class StudentReportCorrectionsEndpoints
                         a.ClassGroupId == assessment.ClassGroupId && a.SubjectId == assessment.SubjectId && a.IsActive), ct);
                 if (!assigned) return Results.Forbid();
             }
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM academic_assessments WHERE "TenantId" = {tid} AND "Id" = {assessmentId} FOR UPDATE
+                    """, ct);
             var score = await db.AcademicAssessmentScores.SingleOrDefaultAsync(x =>
                 x.TenantId == tid && x.AcademicAssessmentId == assessmentId && x.StudentId == studentId, ct);
             if (score is null) return Results.NotFound();
@@ -91,6 +96,7 @@ public static class StudentReportCorrectionsEndpoints
                 JsonSerializer.Serialize(new { score.RawScore, score.StudentId, assessmentId }),
                 JsonSerializer.Serialize(new { action, request.Reason })));
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization();
     }
