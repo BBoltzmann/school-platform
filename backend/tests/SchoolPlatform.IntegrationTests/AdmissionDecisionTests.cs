@@ -64,7 +64,7 @@ public sealed class AdmissionDecisionTests
             name="Synthetic forbidden item", categoryId=foreignCategory.Id, unit="each", trackVariants=false,
             defaultVariantName="Standard", reorderLevel=0
         })).StatusCode);
-        Assert.False(await db.InventoryItems.AnyAsync(x=>x.CategoryId==foreignCategory.Id));
+        Assert.False(await db.Set<InventoryItem>().AnyAsync(x=>x.CategoryId==foreignCategory.Id));
         Assert.Equal(HttpStatusCode.NotFound,(await client.PostAsJsonAsync($"/api/fees/students/{foreignStudent.Id}/bills",new {
             academicTermId=term.Id, revision="Synthetic foreign request"
         })).StatusCode);
