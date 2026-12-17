@@ -23,6 +23,7 @@ type AdminHeaderProps = {
   email: string;
   role: string;
   roles: string[];
+  permissions: string[];
 };
 
 export function AdminHeader({
@@ -33,6 +34,7 @@ export function AdminHeader({
   email,
   role,
   roles,
+  permissions,
 }: AdminHeaderProps) {
   const router = useRouter();
 
@@ -129,7 +131,7 @@ export function AdminHeader({
               <div id="school-mobile-navigation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6">
                 <SidebarNavigation
                   tenantSlug={tenantSlug}
-                  roles={roles}
+                  roles={roles} permissions={permissions}
                   onNavigate={() => setMobileMenuOpen(false)}
                 />
               </div>

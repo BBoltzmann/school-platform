@@ -171,23 +171,24 @@ export function AssessmentWorkspace({
   );
 
   useEffect(() => {
-    if (!selectionComplete) {
-      loadRequest.current += 1;
-      setAssessments([]);
-      setGradebook(null);
-      setScoreSheet(null);
-      setLoadStatus("idle");
-      setError(null);
-      return;
-    }
-
-    void loadWorkspace();
+    // Coalesce selection updates within the same turn and ignore obsolete work.
+    const selectionRequest = ++loadRequest.current;
+    queueMicrotask(() => {
+      if (selectionRequest !== loadRequest.current) return;
+      if (!selectionComplete) {
+        setAssessments([]);
+        setGradebook(null);
+        setScoreSheet(null);
+        setLoadStatus("idle");
+        setError(null);
+        setLoading(false);
+        return;
+      }
+      void loadWorkspace();
+    });
+    return () => { loadRequest.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    academicTermId,
-    classGroupId,
-    subjectId,
-  ]);
+  }, [academicTermId, classGroupId, subjectId]);
 
   async function loadWorkspace() {
     const requestId = ++loadRequest.current;

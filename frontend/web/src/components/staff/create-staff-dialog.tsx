@@ -572,7 +572,7 @@ export function CreateStaffDialog() {
 
               <p className="mt-1 text-xs text-muted-foreground">
                 Full-Time staff will use
-                the school's standard
+                the school’s standard
                 working schedule when we
                 configure timetable hours.
               </p>
@@ -627,12 +627,12 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">
+    <label className="block space-y-2">
+      <span className="text-sm font-medium">
         {label}
-      </label>
+      </span>
 
       {children}
-    </div>
+    </label>
   );
 }

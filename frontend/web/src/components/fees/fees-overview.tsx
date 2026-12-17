@@ -41,18 +41,16 @@ export function FeesOverviewWorkspace({
   const [academicTermId, setAcademicTermId] = useState(
     initialSession?.currentTermId ?? setup.terms[0]?.id ?? ""
   );
-  const [overview, setOverview] = useState<FeesOverview | null>(null);
+  const [loadedOverview, setOverview] = useState<FeesOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const overview = academicTermId && academicSessionId ? loadedOverview : null;
   const selectedSession = sessions.find(session => session.id === academicSessionId);
   const sessionTerms = selectedSession?.terms ?? [];
 
   useEffect(() => {
-    if (!academicTermId || !academicSessionId) {
-      setOverview(null);
-      return;
-    }
+    if (!academicTermId || !academicSessionId) return;
 
     let cancelled = false;
     async function load() {
@@ -303,6 +301,19 @@ export function FeesOverviewWorkspace({
             debitAdjustments={overview.debitAdjustments ?? 0}
             creditAdjustments={overview.creditAdjustments ?? 0}
           />
+
+          {overview.classSummaries && <section className="rounded-xl border bg-card p-5">
+            <h2 className="font-semibold">Class reconciliation</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Amounts for the selected term, including former students with historical accounts.</p>
+            {overview.classSummaries.length === 0 ? <p className="mt-3 text-sm">No financial activity for this term.</p> : (
+              <div className="mt-3 overflow-x-auto"><table className="w-full text-sm">
+                <thead className="border-b text-left"><tr><th scope="col" className="py-2">Class</th><th scope="col" className="px-2 text-right">Billed</th><th scope="col" className="px-2 text-right">Collected</th><th scope="col" className="text-right">Outstanding</th></tr></thead>
+                <tbody className="divide-y">{overview.classSummaries.map(row => <tr key={row.classGroupId ?? "unassigned"}>
+                  <th scope="row" className="py-2 text-left font-medium">{row.className}</th><td className="px-2 text-right">{formatCurrency(row.totalBilled)}</td><td className="px-2 text-right">{formatCurrency(row.totalCollected)}</td><td className="text-right">{formatCurrency(row.totalOutstanding)}</td>
+                </tr>)}</tbody>
+              </table></div>
+            )}
+          </section>}
 
           <div className="grid gap-6 xl:grid-cols-2">
             <OutstandingTable

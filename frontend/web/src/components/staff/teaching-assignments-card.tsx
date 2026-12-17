@@ -334,6 +334,7 @@ export function TeachingAssignmentsCard({
                   </label>
 
                   <select
+                    aria-label="Class"
                     value={
                       classGroupId
                     }
@@ -383,6 +384,7 @@ export function TeachingAssignmentsCard({
                   </label>
 
                   <select
+                    aria-label="Subject"
                     value={
                       subjectId
                     }

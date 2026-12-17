@@ -19,7 +19,7 @@ export default async function ParentSummaryPage({ params, searchParams }: {
     ? `/app/${tenantSlug}/teacher/students/${studentId}/reports`
     : `/app/${tenantSlug}/students/${studentId}/reports`;
 
-  return <ParentMidtermReport studentId={studentId} termId={academicTermId ?? ""}
+  return <ParentMidtermReport key={`${studentId}:${academicTermId ?? ""}`} studentId={studentId} termId={academicTermId ?? ""}
     schoolName={session.tenantName} logoDataUrl={session.tenantBranding.logoDataUrl}
     backHref={backHref} />;
 }

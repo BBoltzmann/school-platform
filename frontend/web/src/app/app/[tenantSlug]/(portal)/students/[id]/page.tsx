@@ -1,5 +1,7 @@
+import { BillingLifecycle } from "@/components/students/billing-lifecycle";
+import { StudentSubjectOfferings } from "@/components/students/student-subject-offerings";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
@@ -19,6 +21,8 @@ import { ChangeStudentPlacementDialog } from "@/components/students/change-stude
 import { Button } from "@/components/ui/button";
 import { getStudentGuardians } from "@/lib/api/guardians";
 import { getStudent, getStudentSetup } from "@/lib/api/students";
+
+import { getSessionContext } from "@/lib/auth/session";
 
 type StudentProfilePageProps = {
   params: Promise<{
@@ -59,6 +63,13 @@ export default async function StudentProfilePage({
 }: StudentProfilePageProps) {
   const { tenantSlug, id } =
     await params;
+
+  const session = await getSessionContext();
+  if (!session || session.tenantSlug !== tenantSlug || !session.permissions.includes("students.read")) {
+    redirect(`/app/${encodeURIComponent(tenantSlug)}/dashboard`);
+  }
+  const canEdit = session.permissions.includes("students.update");
+  const canViewBilling = session.permissions.includes("finance.read");
 
   const [student, guardians, setup] =
     await Promise.all([
@@ -136,7 +147,7 @@ export default async function StudentProfilePage({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="outline"
               nativeButton={false}
@@ -146,15 +157,31 @@ export default async function StudentProfilePage({
               Report Card
             </Button>
 
-            <EditStudentDialog
-              student={student}
-            />
+            {canViewBilling && (
+              <Button variant="outline" nativeButton={false} render={
+                <Link href={`/app/${tenantSlug}/fees-management/student-accounts?studentId=${encodeURIComponent(student.id)}`} />
+              }>
+                Billing History
+              </Button>
+            )}
 
-            <ChangeStudentPlacementDialog
+            {session.permissions.includes("academics.configure") && currentEnrollment && (
+              <Button variant="outline" nativeButton={false} render={
+                <Link href={`/app/${tenantSlug}/academics#class-offerings`} />
+              }>
+                Class Offerings
+              </Button>
+            )}
+
+            {canEdit && <EditStudentDialog
+              student={student}
+            />}
+
+            {canEdit && <ChangeStudentPlacementDialog
               studentId={student.id}
               setup={setup}
               currentEnrollment={currentEnrollment}
-            />
+            />}
 
             {currentEnrollment && (
               <div className="rounded-lg border bg-muted/30 px-5 py-3">
@@ -311,9 +338,7 @@ export default async function StudentProfilePage({
                 </div>
               </div>
 
-              <AddGuardianDialog
-                studentId={student.id}
-              />
+              {canEdit && <AddGuardianDialog studentId={student.id} />}
             </div>
 
             {guardians.length > 0 ? (
@@ -440,11 +465,9 @@ export default async function StudentProfilePage({
                   responsible for this student.
                 </p>
 
-                <div className="mt-5 flex justify-center">
-                  <AddGuardianDialog
-                    studentId={student.id}
-                  />
-                </div>
+                {canEdit && <div className="mt-5 flex justify-center">
+                  <AddGuardianDialog studentId={student.id} />
+                </div>}
               </div>
             )}
           </section>
@@ -551,6 +574,8 @@ export default async function StudentProfilePage({
           </section>
         </div>
       </div>
+      {session.permissions.includes("academics.configure") && <StudentSubjectOfferings studentId={student.id} studentName={name} />}
+      {canViewBilling && <BillingLifecycle studentId={student.id} canEdit={canEdit && session.permissions.includes("finance.configure")} />}
     </div>
   );
 }

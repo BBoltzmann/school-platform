@@ -12,12 +12,12 @@ import { getSessionContext } from "@/lib/auth/session";
  * workspace. The backend still enforces permissions independently.
  */
 export const requireFinanceAccess = cache(
-  async (_tenantSlug?: string) => {
+  async (tenantSlug?: string) => {
     const session = await getSessionContext();
     if (!session) {
       redirect("/login");
     }
-    if (!session.permissions.includes("finance.read")) {
+    if ((tenantSlug && tenantSlug !== session.tenantSlug) || !session.permissions.includes("finance.read")) {
       redirect(`/app/${encodeURIComponent(session.tenantSlug)}/dashboard`);
     }
     return session;

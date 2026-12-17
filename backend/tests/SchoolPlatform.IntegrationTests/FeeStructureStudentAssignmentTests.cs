@@ -609,9 +609,22 @@ public sealed class FeeStructureStudentAssignmentTests
         await service.ReplaceAssignedStudentsAsync(structure.Id, new([student.Id]));
         var charge = await service.AddOptionalFeeComponentAsync(student.Id, new(term.Id, line.Id, 15000m));
 
-        var first = await service.RecordPaymentAsync(student.Id, new(term.Id, 5000m, "Cash", "REMOVE-VOIDED", null));
+        var paymentRequest = new RecordFeePaymentRequest(term.Id, 5000m, "Cash", "REMOVE-VOIDED", null, Guid.NewGuid());
+        var first = await service.RecordPaymentAsync(student.Id, paymentRequest);
+        var replay = await service.RecordPaymentAsync(student.Id, paymentRequest);
+        Assert.Equal(first.Id, replay.Id);
+        Assert.Equal(first.ReceiptNumber, replay.ReceiptNumber);
+        Assert.Equal(5000m, Assert.Single(replay.Allocations!).AmountAllocated);
+        Assert.Equal(1, await database.FeePayments.CountAsync(x => x.StudentId == student.Id));
+        Assert.Equal(1, await database.AuditLogs.CountAsync(x => x.EntityId == first.Id && x.Action == "finance.payment.recorded"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordPaymentAsync(student.Id, paymentRequest with { Amount = 6000m }));
         var allocation = await database.FeePaymentAllocations.SingleAsync(x => x.FeePaymentId == first.Id && x.StudentFeeChargeId == charge.Id);
-        await service.VoidPaymentAsync(student.Id, first.Id, new("Entered in error"));
+        var auditor = Guid.NewGuid();
+        await service.VoidPaymentAsync(student.Id, first.Id, new("Entered in error"), actorId: auditor);
+        var voidAudit = await database.AuditLogs.AsNoTracking().SingleAsync(x=>x.EntityId == first.Id && x.Action == "finance.payment.voided");
+        Assert.Equal(auditor, voidAudit.UserId);
+        Assert.Contains("Entered in error", voidAudit.NewValuesJson!);
+        Assert.False(System.Text.Json.JsonDocument.Parse(voidAudit.OldValuesJson!).RootElement.GetProperty("IsReversed").GetBoolean());
         var afterVoid = await database.StudentFeeCharges.SingleAsync(x => x.Id == charge.Id);
         Assert.Equal(0m, afterVoid.AmountPaid);
         Assert.True(await database.FeePayments.Where(x => x.Id == first.Id).Select(x => x.IsReversed).SingleAsync());
@@ -630,6 +643,166 @@ public sealed class FeeStructureStudentAssignmentTests
         Assert.Equal(2, account.Payments.Count);
         Assert.All(account.Payments, payment => Assert.True(payment.IsReversed));
         Assert.All(account.Payments, payment => Assert.Single(payment.Allocations!));
+
+        var freshCharge = new StudentFeeCharge(tenant.Id, student.Id, session.Id, term.Id, item.Id, null, null, "New tuition", 100m);
+        database.Add(freshCharge);
+        await database.SaveChangesAsync();
+        var concurrentRequest = new RecordFeePaymentRequest(term.Id, 40m, "Cash", null, null, Guid.NewGuid());
+        async Task<FeePaymentResult> SubmitAsync()
+        {
+            using var requestScope = factory.Services.CreateScope();
+            var requestDb = requestScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            return await new FeesService(requestDb, new FixedTenantContext(tenant.Id)).RecordPaymentAsync(student.Id, concurrentRequest);
+        }
+        var results = await Task.WhenAll(SubmitAsync(), SubmitAsync());
+        Assert.Equal(results[0].Id, results[1].Id);
+        Assert.Equal(40m, Assert.Single(results[1].Allocations!).AmountAllocated);
+        Assert.Equal(1, await database.FeePaymentAllocations.CountAsync(x => x.StudentFeeChargeId == freshCharge.Id));
+        Assert.Equal(1, await database.AuditLogs.CountAsync(x => x.EntityId == results[0].Id && x.Action == "finance.payment.recorded"));
+
+        using var failureScope = factory.Services.CreateScope();
+        var failureDb = failureScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var failureService = new FeesService(failureDb, new FixedTenantContext(tenant.Id));
+        var failureKey = Guid.NewGuid();
+        // PostgreSQL rejects an overlong note during persistence, after allocation is prepared.
+        await Assert.ThrowsAsync<DbUpdateException>(() => failureService.RecordPaymentAsync(student.Id,
+            new(term.Id, 10m, "Cash", null, new string('x', 501), failureKey)));
+        Assert.False(await database.FeePayments.AnyAsync(x => x.ReceiptNumber == $"RCPT-R-{failureKey:N}"));
+        Assert.Equal(1, await database.FeePaymentAllocations.CountAsync(x => x.StudentFeeChargeId == freshCharge.Id));
+        Assert.Equal(40m, await database.StudentFeeCharges.Where(x => x.Id == freshCharge.Id).Select(x => x.AmountPaid).SingleAsync());
+        var paymentAudit = await database.AuditLogs.Where(x => x.TenantId == tenant.Id && x.Action == "finance.payment.recorded").Select(x => x.NewValuesJson).ToListAsync();
+        Assert.DoesNotContain(paymentAudit, json => json?.Contains($"RCPT-R-{failureKey:N}") == true);
+    }
+
+    [PostgresTimetableFact]
+    public async Task RequiredChargeCorrectionsAreScopedAuditedAndSurviveRegeneration()
+    {
+        using var factory = new AuthenticationFactory();
+        await factory.InitializeAsync();
+        using var scope = factory.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var tenant = await database.Tenants.SingleAsync();
+        var session = new AcademicSession(tenant.Id, "2027/2028-corrections", new(2027, 9, 1), new(2028, 7, 1), true);
+        var term = new AcademicTerm(tenant.Id, session.Id, "First Term", new(2027, 9, 1), new(2027, 12, 20), 1);
+        var campus = new Campus(tenant.Id, "Main campus");
+        var level = new AcademicLevel(tenant.Id, "JSS", "Junior", 1);
+        var group = new ClassGroup(tenant.Id, campus.Id, level.Id, "JSS 1");
+        var first = NewStudent(tenant.Id, "CORRECT-01", "First");
+        var second = NewStudent(tenant.Id, "CORRECT-02", "Second");
+        var firstEnrollment = new StudentEnrollment(tenant.Id, first.Id, session.Id, level.Id, group.Id, new(2027, 9, 1), true);
+        var secondEnrollment = new StudentEnrollment(tenant.Id, second.Id, session.Id, level.Id, group.Id, new(2027, 9, 1), true);
+        var item = new FeeItem(tenant.Id, "Tuition", "COR-TUI", null);
+        var structure = new FeeStructure(tenant.Id, session.Id, term.Id, "Tuition", "Class", group.Id);
+        var line = new FeeStructureLine(tenant.Id, structure.Id, item.Id, 100m, true);
+        database.AddRange(session, term, campus, level, group, first, second, firstEnrollment, secondEnrollment, item, structure, line);
+        await database.SaveChangesAsync();
+        var service = new FeesService(database, new FixedTenantContext(tenant.Id));
+        await service.ReplaceAssignedStudentsAsync(structure.Id, new([first.Id, second.Id]));
+        await service.GenerateChargesAsync(structure.Id);
+        var charge = await database.StudentFeeCharges.SingleAsync(x => x.StudentId == first.Id && x.FeeStructureLineId == line.Id);
+        var otherCharge = await database.StudentFeeCharges.SingleAsync(x => x.StudentId == second.Id && x.FeeStructureLineId == line.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdateOptionalFeeChargeAsync(second.Id, charge.Id, new(80m, "Wrong student", "Adjust", 100m), null));
+        var otherTenant = new FeesService(database, new FixedTenantContext(Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => otherTenant.UpdateOptionalFeeChargeAsync(first.Id, charge.Id, new(80m, "Wrong tenant", "Adjust", 100m), null));
+        await service.UpdateOptionalFeeChargeAsync(first.Id, charge.Id, new(80m, "Corrected tuition", "Adjust", 100m), null);
+        Assert.Equal(80m, (await service.GetStudentAccountAsync(first.Id, term.Id)).OutstandingBalance);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdateOptionalFeeChargeAsync(first.Id, charge.Id, new(60m, "Stale view", "Adjust", 100m), null));
+        await service.UpdateOptionalFeeChargeAsync(first.Id, charge.Id, new(80m, "Waived by school", "Waive", 80m), null);
+        await service.UpdateOptionalFeeChargeAsync(second.Id, otherCharge.Id, new(100m, "Incorrect charge", "Void", 100m), null);
+        await service.GenerateChargesAsync(structure.Id);
+        Assert.Empty(await service.GetOutstandingAsync(term.Id));
+        Assert.Equal(0m, (await service.GetStudentAccountAsync(first.Id, term.Id)).OutstandingBalance);
+        Assert.Equal(0m, (await service.GetStudentAccountAsync(second.Id, term.Id)).OutstandingBalance);
+        Assert.Equal(3, await database.AuditLogs.CountAsync(x => x.EntityId == charge.Id || x.EntityId == otherCharge.Id));
+
+        // Two authorized writers use the same account snapshot; only one correction commits.
+        var contested = new StudentFeeCharge(tenant.Id, second.Id, session.Id, term.Id, item.Id, null, null, "Race fixture", 100m);
+        database.Add(contested);
+        await database.SaveChangesAsync();
+        var actors = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        async Task<bool> Correct(decimal amount, Guid actor)
+        {
+            using var writeScope = factory.Services.CreateScope();
+            var writeDb = writeScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            var writer = new FeesService(writeDb, new FixedTenantContext(tenant.Id));
+            try { await writer.UpdateOptionalFeeChargeAsync(second.Id, contested.Id, new(amount,"Synthetic correction race","Adjust",100m), actor); return true; }
+            catch (InvalidOperationException e) when (e.Message.Contains("Reload the account")) { return false; }
+        }
+        await database.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE audit_logs ADD CONSTRAINT fixture_reject_charge_correction CHECK ("Action" <> 'finance.charge.adjusted') NOT VALID;
+            """);
+        using (var failingScope = factory.Services.CreateScope())
+        {
+            var writeDb = failingScope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+            var writer = new FeesService(writeDb, new FixedTenantContext(tenant.Id));
+            await Assert.ThrowsAsync<DbUpdateException>(()=>writer.UpdateOptionalFeeChargeAsync(second.Id,contested.Id,
+                new(60m,"Synthetic forced audit failure","Adjust",100m),actors[0]));
+        }
+        Assert.Equal(100m,await database.StudentFeeCharges.AsNoTracking().Where(x=>x.Id==contested.Id).Select(x=>x.Amount).SingleAsync());
+        Assert.False(await database.AuditLogs.AnyAsync(x=>x.EntityId==contested.Id));
+        await database.Database.ExecuteSqlRawAsync("ALTER TABLE audit_logs DROP CONSTRAINT fixture_reject_charge_correction");
+
+        var outcomes = await Task.WhenAll(Correct(70m, actors[0]), Correct(90m, actors[1]));
+        Assert.Single(outcomes.Where(x=>x));
+        var saved = await database.StudentFeeCharges.AsNoTracking().SingleAsync(x=>x.Id==contested.Id);
+        Assert.Equal(outcomes[0] ? 70m : 90m, saved.Amount);
+        var correction = await database.AuditLogs.AsNoTracking().SingleAsync(x=>x.EntityId==contested.Id && x.Action=="finance.charge.adjusted");
+        Assert.Equal(outcomes[0] ? actors[0] : actors[1], correction.UserId);
+        await database.Entry(contested).ReloadAsync();
+        await new FeesService(database, new FixedTenantContext(tenant.Id)).UpdateOptionalFeeChargeAsync(second.Id, contested.Id,
+            new(saved.Amount,"Close synthetic race fixture","Void",saved.Amount), actors[0]);
+
+        var previous = new AcademicSession(tenant.Id, "2026/2027-corrections", new(2026, 9, 1), new(2027, 7, 1), false);
+        database.Add(previous);
+        database.StudentFeeAdjustments.AddRange(
+            new StudentFeeAdjustment(tenant.Id, first.Id, previous.Id, null,
+                FinancialAdjustmentType.OpeningDebit, 999m, "Previous session", "Synthetic opening balance", null),
+            new StudentFeeAdjustment(tenant.Id, first.Id, session.Id, null,
+                FinancialAdjustmentType.OpeningDebit, 25m, "Current session", "Synthetic opening balance", null));
+        await database.SaveChangesAsync();
+        var accountWithHistory = await service.GetStudentAccountAsync(first.Id, term.Id);
+        Assert.Equal(25m, accountWithHistory.OutstandingBalance);
+        Assert.Collection(accountWithHistory.ChargeCorrections!,
+            entry =>
+            {
+                Assert.Equal("finance.charge.waived", entry.Action);
+                Assert.Equal("Waived by school", entry.Reason);
+                Assert.Equal(80m, entry.PreviousAmount);
+                Assert.Equal(0m, entry.EffectiveAmount);
+            },
+            entry =>
+            {
+                Assert.Equal("finance.charge.adjusted", entry.Action);
+                Assert.Equal(100m, entry.PreviousAmount);
+                Assert.Equal(80m, entry.EffectiveAmount);
+            });
+        Assert.Equal(25m, Assert.Single(await service.GetOutstandingAsync(term.Id)).OutstandingBalance);
+        Assert.Equal(25m, (await service.GetOverviewAsync(session.Id, term.Id)).TotalOutstanding);
+
+        var secondClass = new ClassGroup(tenant.Id, campus.Id, level.Id, "JSS 2");
+        var third = NewStudent(tenant.Id, "CORRECT-03", "Third");
+        var thirdPlacement = new StudentEnrollment(tenant.Id, third.Id, session.Id, level.Id, secondClass.Id, new(2027, 9, 1), true);
+        var thirdCharge = new StudentFeeCharge(tenant.Id, third.Id, session.Id, term.Id, item.Id, null, null, "Tuition", 100m);
+        database.AddRange(secondClass, third, thirdPlacement, thirdCharge);
+        database.StudentFeeAdjustments.Add(new StudentFeeAdjustment(tenant.Id, third.Id, session.Id, term.Id,
+            FinancialAdjustmentType.ManualCredit, 10m, "Credit", "Synthetic credit", null));
+        await database.SaveChangesAsync();
+        await service.RecordPaymentAsync(third.Id, new(term.Id, 35m, "Cash", null, null));
+        thirdPlacement.Deactivate();
+        await database.SaveChangesAsync();
+
+        // Independent fixture arithmetic: class one 25 + 0, class two 100 - 35 - 10 = 55.
+        Assert.Equal(55m, (await service.GetStudentAccountAsync(third.Id, term.Id)).OutstandingBalance);
+        var outstanding = await service.GetOutstandingAsync(term.Id);
+        Assert.Equal(80m, outstanding.Sum(x => x.OutstandingBalance));
+        var overview = await service.GetOverviewAsync(session.Id, term.Id);
+        Assert.Equal(80m, overview.TotalOutstanding);
+        Assert.Equal(100m, overview.TotalBilled);
+        Assert.Equal(35m, overview.TotalCollected);
+        Assert.Collection(overview.ClassSummaries!,
+            row => Assert.Equal(new ClassFeeSummaryResult(group.Id, "JSS 1", 0m, 0m, 25m), row),
+            row => Assert.Equal(new ClassFeeSummaryResult(secondClass.Id, "JSS 2", 100m, 35m, 55m), row));
+
     }
 
     [PostgresTimetableFact]
@@ -769,6 +942,46 @@ public sealed class FeeStructureStudentAssignmentTests
         await finance.CreateAdjustmentAsync(new(student.Id, session.Id, term.Id, "ManualCredit", 5000m, "Departure waiver", "Approved after financial review"));
         account = await fees.GetStudentAccountAsync(student.Id, term.Id);
         Assert.Equal(30000m, account.OutstandingBalance);
+    }
+
+    [PostgresTimetableFact]
+    public async Task FailedTermReconciliationRollsBackEveryStructure()
+    {
+        using var factory = new AuthenticationFactory();
+        await factory.InitializeAsync();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var tenant = await db.Tenants.SingleAsync();
+        var session = new AcademicSession(tenant.Id, "Atomic audit", new(2029, 9, 1), new(2030, 7, 1), true);
+        var term = new AcademicTerm(tenant.Id, session.Id, "Atomic term", new(2029, 9, 1), new(2029, 12, 20), 1);
+        var campus = new Campus(tenant.Id, "Synthetic campus");
+        var level = new AcademicLevel(tenant.Id, "Atomic grade", "Junior", 1);
+        var group = new ClassGroup(tenant.Id, campus.Id, level.Id, "Atomic class");
+        var first = NewStudent(tenant.Id, "ATOMIC-A", "First");
+        var second = NewStudent(tenant.Id, "ATOMIC-B", "Second");
+        var one = new FeeStructure(tenant.Id, session.Id, term.Id, "First", "Class", group.Id);
+        var two = new FeeStructure(tenant.Id, session.Id, term.Id, "Second", "Class", group.Id);
+        var ordered = new[] { one, two }.OrderBy(x => x.Id).ToArray();
+        var item = new FeeItem(tenant.Id, "Atomic tuition", "ATOMIC", null);
+        db.AddRange(session, term, campus, level, group, first, second, one, two, item,
+            new StudentEnrollment(tenant.Id, first.Id, session.Id, level.Id, group.Id, new(2029, 9, 1), true),
+            new StudentEnrollment(tenant.Id, second.Id, session.Id, level.Id, group.Id, new(2029, 9, 1), true),
+            new FeeStructureLine(tenant.Id, ordered[0].Id, item.Id, 100m, true),
+            new FeeStructureLine(tenant.Id, ordered[1].Id, item.Id, 200m, true));
+        await db.SaveChangesAsync();
+        var fees = new FeesService(db, new FixedTenantContext(tenant.Id));
+        await fees.ReplaceAssignedStudentsAsync(ordered[0].Id, new([first.Id]));
+        await fees.ReplaceAssignedStudentsAsync(ordered[1].Id, new([second.Id]));
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE student_fee_charges ADD CONSTRAINT fixture_reject_second_bill CHECK ("Amount" <> 200);
+            """);
+        await Assert.ThrowsAsync<DbUpdateException>(() => fees.ReconcileTermFeesAsync(term.Id));
+        Assert.False(await db.StudentFeeCharges.AsNoTracking().AnyAsync(x => x.AcademicTermId == term.Id));
+        db.ChangeTracker.Clear();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE student_fee_charges DROP CONSTRAINT fixture_reject_second_bill");
+        var result = await fees.ReconcileTermFeesAsync(term.Id);
+        Assert.Equal(2, result.ChargesCreated);
+        Assert.Equal(300m, await db.StudentFeeCharges.Where(x => x.AcademicTermId == term.Id && x.IsActive).SumAsync(x => x.Amount));
     }
 
     private static Student NewStudent(Guid tenantId, string admissionNumber, string firstName) =>

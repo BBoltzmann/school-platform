@@ -37,8 +37,8 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">
+    <label className="block space-y-2">
+      <span className="text-sm font-medium">
         {label}
 
         {required && (
@@ -46,10 +46,10 @@ function Field({
             *
           </span>
         )}
-      </label>
+      </span>
 
       {children}
-    </div>
+    </label>
   );
 }
 
@@ -574,6 +574,7 @@ export function CreateAdmissionDialog({
                   </label>
 
                   <textarea
+                    aria-label="Home Address"
                     value={
                       guardianHomeAddress
                     }

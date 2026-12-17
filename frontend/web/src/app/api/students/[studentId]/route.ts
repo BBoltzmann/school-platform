@@ -39,3 +39,13 @@ export async function PATCH(
     status: response.status,
   });
 }
+
+export async function GET(_request: Request, context: RouteContext) {
+  const { studentId } = await context.params;
+  const response = await authenticatedBackendFetch(`/api/students/${encodeURIComponent(studentId)}`);
+  if (!response) return NextResponse.json({ error: "Not authenticated." }, { status: 401 });
+  return new Response(response.body, {
+    status: response.status,
+    headers: { "Cache-Control": "private, no-store", "Content-Type": "application/json" },
+  });
+}

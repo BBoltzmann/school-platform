@@ -1,5 +1,6 @@
 "use client";
 
+import { StudentBill } from "./student-bill";
 import {
   useEffect,
   useState,
@@ -31,6 +32,7 @@ type Account = {
   debitAdjustments?: number;
   creditAdjustments?: number;
   unallocatedPaymentCredit?: number;
+  chargeCorrections?: { id: string; description: string; action: string; actorId: string | null; occurredAtUtc: string; reason: string | null; previousAmount: number; effectiveAmount: number }[];
   ledger?: { type: string; description: string; debit: number; credit: number; occurredAtUtc: string }[];
   discountsApplied?: { id: string; discountApplicationId: string; name: string; amount: number; isReversed: boolean; createdAtUtc?: string; reason?: string | null }[];
   charges: {
@@ -83,14 +85,18 @@ type OptionalComponent = {
 
 export function StudentAccountsWorkspace({
   setup,
+  scopedStudentId,
+  canConfigure,
 }: {
   setup: FeesSetup;
+  scopedStudentId?: string;
+  canConfigure: boolean;
 }) {
   const [
     studentId,
     setStudentId,
   ] = useState(
-    setup.students[0]?.id ??
+    scopedStudentId ?? setup.students[0]?.id ??
       ""
   );
 
@@ -104,10 +110,10 @@ export function StudentAccountsWorkspace({
 
   const [classFilter, setClassFilter] = useState("");
 
-  const [account, setAccount] =
-    useState<Account | null>(
-      null
-    );
+  const [loadedAccount, setLoadedAccount] = useState<{ studentId: string; termId: string; data: Account } | null>(null);
+  const account = loadedAccount?.studentId === studentId && loadedAccount.termId === academicTermId
+    ? loadedAccount.data
+    : null;
 
   const [loading, setLoading] =
     useState(false);
@@ -188,7 +194,7 @@ export function StudentAccountsWorkspace({
         );
       }
 
-      setAccount(result);
+      setLoadedAccount({ studentId, termId: academicTermId, data: result });
       await loadDiscounts();
       await loadOptionalComponents();
     } catch (exception) {
@@ -279,41 +285,57 @@ export function StudentAccountsWorkspace({
     }
   }
 
-  async function editOptionalCharge(charge: Account["charges"][number]) {
-    const entered = window.prompt("Charge amount", String(charge.amount));
+  async function correctCharge(charge: Account["charges"][number], action: "Adjust" | "Waive" | "Void") {
+    if (!account || optionalSaving) return;
+    const identity = `${account.studentName} — ${account.admissionNumber}`;
+    const entered = action === "Adjust" ? window.prompt(`New amount for ${charge.description} (${identity})`, String(charge.amount)) : String(charge.amount);
     if (entered === null) return;
     const amount = Number(entered);
     if (!Number.isFinite(amount) || amount <= 0 || amount < charge.amountPaid) {
-      setOptionalMessage("The amount must be greater than zero and not less than the amount already paid.");
+      setOptionalMessage("Enter a positive amount not less than the amount already paid.");
       return;
     }
-    const response = await fetch(`/api/fees/students/${studentId}/charges/${charge.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount }),
-    });
-    const result = await response.json();
-    if (!response.ok) { setOptionalMessage(result.error ?? "Unable to update optional charge."); return; }
-    setOptionalMessage("Optional charge updated.");
-    await loadAccount();
+    const reason = window.prompt(`${action} ${charge.description} for ${identity}. Reason (required):`)?.trim();
+    if (!reason) return;
+    if (!window.confirm(`${action} ${charge.description} for ${identity}? ${money(charge.amount)} → ${money(action === "Adjust" ? amount : 0)}. Payment history will not change.`)) return;
+    setOptionalSaving(true);
+    try {
+      const response = await fetch(`/api/fees/students/${studentId}/charges/${charge.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, action, reason, expectedAmount: charge.amount }),
+      });
+      const result = await response.json();
+      if (!response.ok) { setOptionalMessage(result.error ?? "Unable to correct the charge."); return; }
+      await loadAccount();
+      setOptionalMessage("Charge corrected. Payment history was preserved.");
+    } catch {
+      setOptionalMessage("Could not confirm the correction. Reload the account before retrying.");
+    } finally {
+      setOptionalSaving(false);
+    }
   }
 
   async function addManualCharge() {
     const amount = Number(manualAmount);
     if (!manualDescription.trim() || !manualFeeItemId || !Number.isFinite(amount) || amount <= 0) { setOptionalMessage("Enter a description, fee item, and valid amount for the manual charge."); return; }
-    const response = await fetch(`/api/fees/students/${studentId}/charges`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ academicTermId, feeItemId: manualFeeItemId, description: manualDescription.trim(), amount }) });
-    const result = await response.json();
-    if (!response.ok) { setOptionalMessage(result.error ?? "Unable to add manual charge."); return; }
-    setManualDescription(""); setManualAmount(""); setOptionalMessage("Manual charge added to the account."); await loadAccount();
-  }
-
-  async function removeCharge(charge: Account["charges"][number]) {
-    if (!window.confirm(`Remove ${charge.description} ${money(charge.amount)} from ${account?.studentName} — ${account?.admissionNumber}?`)) return;
-    const response = await fetch(`/api/fees/students/${studentId}/charges/${charge.id}`, { method: "DELETE" });
-    const result = await response.json();
-    if (!response.ok) { setOptionalMessage(result.error ?? "Unable to remove charge."); return; }
-    setOptionalMessage("Charge removed from the active account.");
-    await loadAccount();
+    if (!account || optionalSaving) return;
+    const term = setup.terms.find(item => item.id === academicTermId);
+    if (!window.confirm(`Add ${manualDescription.trim()} (${money(amount)}) to ${account.studentName} — ${account.admissionNumber}, ${term?.name ?? "selected term"}?`)) return;
+    setOptionalSaving(true);
+    try {
+      const response = await fetch(`/api/fees/students/${studentId}/charges`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ academicTermId, feeItemId: manualFeeItemId, description: manualDescription.trim(), amount }) });
+      const result = await response.json();
+      if (!response.ok) { setOptionalMessage(result.error ?? "Unable to add manual charge."); return; }
+      setManualDescription("");
+      setManualAmount("");
+      await loadAccount();
+      setOptionalMessage("Manual charge added to the account.");
+    } catch {
+      setOptionalMessage("Could not confirm the new charge. Reload the account before retrying.");
+    } finally {
+      setOptionalSaving(false);
+    }
   }
 
   async function voidPayment(payment: Account["payments"][number]) {
@@ -369,17 +391,24 @@ export function StudentAccountsWorkspace({
   }
 
   useEffect(() => {
+    if (scopedStudentId) return;
     if (pickerStudents.length > 0 && !pickerStudents.some(student => student.id === studentId)) {
       // Keep the selected account inside the active class filter.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setStudentId(pickerStudents[0].id);
     }
-  }, [pickerStudents, studentId]);
+  }, [pickerStudents, studentId, scopedStudentId]);
 
   return (
     <div className="space-y-6">
       <section className="rounded-xl border bg-card p-5">
         <div className="grid gap-4 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end">
+          {scopedStudentId && selectedStudent ? (
+            <div>
+              <p className="mb-2 text-sm font-medium">Student</p>
+              <p>{formatStudent(selectedStudent)}</p>
+            </div>
+          ) : <>
           <div className="relative">
             <label className="mb-2 block text-sm font-medium">
               Student
@@ -427,6 +456,8 @@ export function StudentAccountsWorkspace({
               ))}
             </select>
           </div>
+
+          </>}
 
           <div>
             <label className="mb-2 block text-sm font-medium">
@@ -476,6 +507,7 @@ export function StudentAccountsWorkspace({
         </div>
       )}
 
+      {account && <StudentBill key={`${studentId}:${academicTermId}`} studentId={studentId} termId={academicTermId} canIssue={canConfigure} />}
       {account && (
         <>
           <div className="grid gap-4 sm:grid-cols-4">
@@ -535,7 +567,7 @@ export function StudentAccountsWorkspace({
               <Button onClick={addOptionalComponent} disabled={optionalSaving || !optionalLineId}>{optionalSaving && <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />}Add to Account</Button>
             </div>
             {optionalMessage && <p className="mt-3 text-sm text-muted-foreground">{optionalMessage}</p>}
-            <div className="mt-4 border-t pt-4"><div className="text-sm font-medium">Add Manual Charge</div><div className="mt-2 grid gap-3 md:grid-cols-[1fr_180px_180px_auto] md:items-end"><input value={manualDescription} onChange={event => setManualDescription(event.target.value)} placeholder="Description" className={inputClass} /><select value={manualFeeItemId} onChange={event => setManualFeeItemId(event.target.value)} className={inputClass}>{setup.feeItems.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><input type="number" min="0.01" value={manualAmount} onChange={event => setManualAmount(event.target.value)} placeholder="Amount" className={inputClass} /><Button type="button" variant="outline" onClick={addManualCharge}>Add Charge</Button></div></div>
+            <div className="mt-4 border-t pt-4"><div className="text-sm font-medium">Add Manual Charge</div><div className="mt-2 grid gap-3 md:grid-cols-[1fr_180px_180px_auto] md:items-end"><input value={manualDescription} onChange={event => setManualDescription(event.target.value)} placeholder="Description" className={inputClass} /><select value={manualFeeItemId} onChange={event => setManualFeeItemId(event.target.value)} className={inputClass}>{setup.feeItems.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><input type="number" min="0.01" value={manualAmount} onChange={event => setManualAmount(event.target.value)} placeholder="Amount" className={inputClass} /><Button type="button" variant="outline" onClick={addManualCharge} disabled={optionalSaving}>Add Charge</Button></div></div>
           </section>
 
           <section className="overflow-hidden rounded-xl border bg-card">
@@ -620,7 +652,13 @@ export function StudentAccountsWorkspace({
                           <span className="ml-2 rounded-full border px-2 py-1 text-[10px] font-normal">
                             {charge.amountPaid <= 0 ? "Unpaid" : charge.balance <= 0 ? "Paid" : "Partially Paid"}
                           </span>
-                            {charge.isRequired !== true && charge.amountPaid < charge.amount && <><button type="button" onClick={() => void editOptionalCharge(charge)} className="ml-2 text-xs font-medium text-tenant-primary hover:underline">Edit</button><button type="button" onClick={() => void removeCharge(charge)} className="ml-2 text-xs font-medium text-red-700 hover:underline">Remove</button></>}
+                          {canConfigure && <>
+                            <button type="button" disabled={optionalSaving} onClick={() => void correctCharge(charge, "Adjust")} className="ml-2 text-xs font-medium text-tenant-primary hover:underline">Adjust</button>
+                            {charge.amountPaid === 0 && <>
+                              <button type="button" disabled={optionalSaving} onClick={() => void correctCharge(charge, "Waive")} className="ml-2 text-xs font-medium text-tenant-primary hover:underline">Waive</button>
+                              <button type="button" disabled={optionalSaving} onClick={() => void correctCharge(charge, "Void")} className="ml-2 text-xs font-medium text-red-700 hover:underline">Void</button>
+                            </>}
+                          </>}
                         </td>
                       </tr>
                     )
@@ -628,6 +666,21 @@ export function StudentAccountsWorkspace({
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section className="rounded-xl border bg-card p-5">
+            <h2 className="font-semibold">Charge Correction History</h2>
+            {!account.chargeCorrections?.length ? <p className="mt-2 text-sm text-muted-foreground">No recorded charge corrections for this term.</p> : (
+              <ul className="mt-2 divide-y">
+                {account.chargeCorrections.map(entry => (
+                  <li key={entry.id} className="space-y-1 py-3 text-sm">
+                    <p className="font-medium">{entry.description} · {entry.action.split(".").pop()} · {money(entry.previousAmount)} → {money(entry.effectiveAmount)}</p>
+                    <p>{entry.reason}</p>
+                    <p className="break-all text-xs text-muted-foreground"><time dateTime={entry.occurredAtUtc}>{new Date(entry.occurredAtUtc).toLocaleString()}</time> · User: {entry.actorId ?? "Not recorded"}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="overflow-hidden rounded-xl border bg-card">

@@ -104,10 +104,12 @@ public sealed class StudentFeeChargeConfiguration
             .IsRequired();
 
         builder.Property(x => x.Amount)
-            .HasPrecision(18, 2);
+            .HasPrecision(18, 2).IsConcurrencyToken();
 
         builder.Property(x => x.AmountPaid)
-            .HasPrecision(18, 2);
+            .HasPrecision(18, 2).IsConcurrencyToken();
+
+        builder.Property(x => x.IsActive).IsConcurrencyToken();
 
         builder.HasIndex(x => new
         {

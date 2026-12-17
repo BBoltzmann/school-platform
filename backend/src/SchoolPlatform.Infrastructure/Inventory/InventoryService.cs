@@ -353,10 +353,10 @@ public sealed class InventoryService : IInventoryService
                 "Invalid inventory transaction type.");
         }
 
-        if (request.Quantity <= 0)
+        if (request.Quantity <= 0 || request.Quantity >= 1_000_000_000_000_000m || decimal.Round(request.Quantity, 3) != request.Quantity)
         {
             throw new InvalidOperationException(
-                "Quantity must be greater than zero.");
+                "Quantity must be positive, fit the stock balance, and have at most three decimal places.");
         }
 
         var type =
@@ -365,6 +365,15 @@ public sealed class InventoryService : IInventoryService
                     x,
                     request.Type,
                     StringComparison.OrdinalIgnoreCase));
+
+        // Serialize all balance changes for a variant, including first stock at a location.
+        await using var scope = await _database.Database.BeginTransactionAsync(cancellationToken);
+        if (_database.Database.IsNpgsql())
+            await _database.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT 1 FROM inventory_item_variants
+                WHERE "Id" = {request.InventoryItemVariantId} AND "TenantId" = {tenantId}
+                FOR UPDATE
+                """, cancellationToken);
 
         var variant =
             await _database.InventoryItemVariants
@@ -410,6 +419,16 @@ public sealed class InventoryService : IInventoryService
             throw new InvalidOperationException(
                 "A destination location is required.");
         }
+
+        if ((!requiresFrom && request.FromLocationId.HasValue) || (!requiresTo && request.ToLocationId.HasValue) ||
+            (requiresFrom && requiresTo && request.FromLocationId == request.ToLocationId))
+            throw new InvalidOperationException("The source and destination must match the movement type and be distinct for transfers.");
+
+        if (request.InventoryListId.HasValue != request.InventoryListItemId.HasValue ||
+            (request.InventoryListId.HasValue && !await _database.InventoryListItems.AnyAsync(x =>
+                x.TenantId == tenantId && x.InventoryList.TenantId == tenantId && x.InventoryListId == request.InventoryListId &&
+                x.Id == request.InventoryListItemId && x.InventoryItemVariantId == variant.Id, cancellationToken)))
+            throw new InvalidOperationException("The selected inventory list item does not match the movement.");
 
         InventoryStockBalance? fromBalance = null;
         InventoryStockBalance? toBalance = null;
@@ -492,6 +511,7 @@ public sealed class InventoryService : IInventoryService
         await _database.SaveChangesAsync(
             cancellationToken);
 
+        await scope.CommitAsync(cancellationToken);
         return await GetTransactionAsync(
             transaction.Id,
             tenantId,

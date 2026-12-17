@@ -43,14 +43,15 @@ public sealed record AddOptionalFeeComponentRequest(
     Guid FeeStructureLineId,
     decimal Amount);
 
-public sealed record UpdateOptionalFeeChargeRequest(decimal Amount);
+public sealed record UpdateOptionalFeeChargeRequest(decimal Amount, string? Reason = null, string Action = "Adjust", decimal? ExpectedAmount = null);
 
 public sealed record RecordFeePaymentRequest(
     Guid AcademicTermId,
     decimal Amount,
     string PaymentMethod,
     string? Reference,
-    string? Notes);
+    string? Notes,
+    Guid? IdempotencyKey = null);
 
 public sealed record ReverseFeePaymentRequest(
     string Reason);
@@ -177,7 +178,11 @@ public sealed record StudentFeeAccountResult(
     decimal UnallocatedPaymentCredit = 0m,
     IReadOnlyCollection<StudentFeeAdjustmentResult>? Adjustments = null,
     IReadOnlyCollection<StudentDiscountResult>? DiscountsApplied = null,
-    IReadOnlyCollection<StudentFeeLedgerEntryResult>? Ledger = null);
+    IReadOnlyCollection<StudentFeeLedgerEntryResult>? Ledger = null,
+    IReadOnlyCollection<StudentFeeChargeCorrectionResult>? ChargeCorrections = null);
+
+public sealed record StudentFeeChargeCorrectionResult(Guid Id, Guid ChargeId, string Description,
+    string Action, Guid? ActorId, DateTime OccurredAtUtc, string? Reason, decimal PreviousAmount, decimal EffectiveAmount);
 
 public sealed record StudentFeeAdjustmentResult(
     Guid Id,

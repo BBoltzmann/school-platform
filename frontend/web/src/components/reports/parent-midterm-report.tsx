@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Printer, ArrowLeft } from "lucide-react";
@@ -126,7 +127,7 @@ function PageHeader({ report, schoolName, logoDataUrl, page, totalPages }: {
   return <>
     <header className={styles.schoolHeader}>
       <div className={styles.schoolIdentity}>
-        {logoDataUrl ? <img className={styles.logo} src={logoDataUrl} alt="School logo" /> : <div className={styles.monogram}>SCH</div>}
+        {logoDataUrl ? <Image unoptimized width={64} height={64} className={styles.logo} src={logoDataUrl} alt="School logo" /> : <div className={styles.monogram}>SCH</div>}
         <div><div className={styles.schoolName}>{schoolName}</div><div className={styles.schoolSub}>Student academic progress</div></div>
       </div>
       <div className={styles.reportHeading}><strong>Midterm Progress Report</strong><span>PROVISIONAL · FIRST-HALF ASSESSMENT</span></div>
@@ -168,7 +169,6 @@ export function ParentMidtermReport({ studentId, termId, schoolName, logoDataUrl
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
     const query = termId ? `?academicTermId=${encodeURIComponent(termId)}` : "";
     void (async () => {
       try {

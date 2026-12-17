@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useRef,
   useState,
 } from "react";
 import {
@@ -83,7 +84,11 @@ export function RecordPaymentWorkspace({
       }[];
     } | null>(null);
 
+  const pendingPayment = useRef<{ body: string; key: string } | null>(null);
+  const paymentInFlight = useRef(false);
+
   async function record() {
+    if (paymentInFlight.current) return;
     setError(null);
     setReceipt(null);
 
@@ -104,6 +109,11 @@ export function RecordPaymentWorkspace({
       return;
     }
 
+    const payload = { academicTermId, amount: numeric, paymentMethod, reference: reference.trim() || null, notes: notes.trim() || null };
+    const body = JSON.stringify({ studentId, ...payload });
+    if (pendingPayment.current?.body !== body) pendingPayment.current = { body, key: crypto.randomUUID() };
+    const idempotencyKey = pendingPayment.current.key;
+    paymentInFlight.current = true;
     setSaving(true);
 
     try {
@@ -116,19 +126,7 @@ export function RecordPaymentWorkspace({
               "Content-Type":
                 "application/json",
             },
-            body:
-              JSON.stringify({
-                academicTermId,
-                amount:
-                  numeric,
-                paymentMethod,
-                reference:
-                  reference.trim() ||
-                  null,
-                notes:
-                  notes.trim() ||
-                  null,
-              }),
+            body: JSON.stringify({ ...payload, idempotencyKey }),
           }
         );
 
@@ -141,6 +139,7 @@ export function RecordPaymentWorkspace({
         );
       }
 
+      pendingPayment.current = null;
       setReceipt(result);
       setAmount("");
       setReference("");
@@ -152,6 +151,7 @@ export function RecordPaymentWorkspace({
           : "Unable to record payment."
       );
     } finally {
+      paymentInFlight.current = false;
       setSaving(false);
     }
   }

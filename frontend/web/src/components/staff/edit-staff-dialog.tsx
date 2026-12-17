@@ -561,7 +561,7 @@ export function EditStaffDialog({
                 Saving as Full-Time
                 removes any old
                 individual availability.
-                The school's normal
+                The school’s normal
                 timetable hours will
                 apply.
               </p>
@@ -611,12 +611,12 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">
+    <label className="block space-y-2">
+      <span className="text-sm font-medium">
         {label}
-      </label>
+      </span>
 
       {children}
-    </div>
+    </label>
   );
 }

@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  useEffect,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -65,8 +64,9 @@ export function EditStudentDialog({
   const [error, setError] =
     useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) {
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
       return;
     }
 
@@ -79,7 +79,7 @@ export function EditStudentDialog({
     setPhone(student.phone ?? "");
     setStatus(student.status);
     setError(null);
-  }, [open, student]);
+  }
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
@@ -139,7 +139,7 @@ export function EditStudentDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
     >
       <DialogTrigger
         render={
@@ -157,7 +157,7 @@ export function EditStudentDialog({
           </DialogTitle>
 
           <DialogDescription>
-            Update the student's personal,
+            Update the student’s personal,
             contact and status information.
           </DialogDescription>
         </DialogHeader>

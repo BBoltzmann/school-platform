@@ -288,7 +288,7 @@ public static class FeesEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission("finance.configure")) return Results.Forbid();
-                return await ExecuteAsync(() => service.UpdateOptionalFeeChargeAsync(studentId, chargeId, request, cancellationToken));
+                return await ExecuteAsync(() => service.UpdateOptionalFeeChargeAsync(studentId, chargeId, request, currentUser.UserId, cancellationToken));
             });
 
         group.MapDelete(
@@ -296,6 +296,8 @@ public static class FeesEndpoints
             async (
                 Guid studentId,
                 Guid chargeId,
+                decimal? expectedAmount,
+                string? reason,
                 IFeesService service,
                 ICurrentUserContext currentUser,
                 CancellationToken cancellationToken) =>
@@ -303,7 +305,8 @@ public static class FeesEndpoints
                 if (!currentUser.HasPermission("finance.configure")) return Results.Forbid();
                 return await ExecuteAsync(async () =>
                 {
-                    await service.RemoveStudentChargeAsync(studentId, chargeId, cancellationToken);
+                    await service.UpdateOptionalFeeChargeAsync(studentId, chargeId,
+                        new(0m, reason, "Void", expectedAmount), currentUser.UserId, cancellationToken);
                     return new { success = true };
                 });
             });
@@ -347,7 +350,7 @@ public static class FeesEndpoints
                     () => service.RecordPaymentAsync(
                         studentId,
                         request,
-                        cancellationToken));
+                        cancellationToken, currentUser.UserId));
             });
 
         group.MapPost(
@@ -369,7 +372,7 @@ public static class FeesEndpoints
                     await service.ReversePaymentAsync(
                         paymentId,
                         request,
-                        cancellationToken);
+                        cancellationToken, currentUser.UserId);
 
                     return Results.Ok(
                         new
@@ -409,7 +412,7 @@ public static class FeesEndpoints
                         studentId,
                         paymentId,
                         request,
-                        cancellationToken);
+                        cancellationToken, currentUser.UserId);
                     return Results.Ok(new { success = true });
                 }
                 catch (Exception exception)

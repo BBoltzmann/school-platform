@@ -1,6 +1,9 @@
+using SchoolPlatform.Domain.Audit;
 using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
+using SchoolPlatform.Domain.Academics;
 using SchoolPlatform.Infrastructure.Persistence;
+using SchoolPlatform.Infrastructure.Academics;
 
 namespace SchoolPlatform.Api.Endpoints;
 
@@ -8,7 +11,47 @@ public static class StudentReportPreviewEndpoints
 {
     public static void MapStudentReportPreviewEndpoints(WebApplication app)
     {
-        app.MapGet("/api/students/{studentId:guid}/report-preview", async (
+        app.MapPut("/api/reports/terms/{termId:guid}/grade-scale", async (Guid termId, GradeBand[] bands,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+        {
+            if (!user.HasPermission("academics.configure")) return Results.Forbid();
+            if (!await db.AcademicTerms.AnyAsync(x => x.TenantId == tenant.TenantId && x.Id == termId, ct)) return Results.NotFound();
+            if (bands.Length is < 1 or > 15 || bands.Any(b => b is null || b.Minimum < 0m || b.Minimum > 100m ||
+                string.IsNullOrWhiteSpace(b.Grade) || b.Grade.Length > 12 || string.IsNullOrWhiteSpace(b.Description) || b.Description.Length > 60) ||
+                bands.Select(b => b.Minimum).Distinct().Count() != bands.Length || !bands.Any(b => b.Minimum == 0m) ||
+                bands.Select(b => b.Grade.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bands.Length)
+                return Results.BadRequest(new { error = "Provide unique grade labels and lower boundaries covering zero through 100." });
+            db.AuditLogs.Add(new AuditLog(tenant.TenantId, user.UserId, GradeScaleAction, "AcademicTerm", termId,
+                newValuesJson: System.Text.Json.JsonSerializer.Serialize(bands.OrderByDescending(b => b.Minimum).ToArray())));
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization();
+
+        app.MapGet("/api/reports/classes/{classId:guid}/roster", async (Guid classId, Guid academicTermId,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+        {
+            if (!user.HasPermission("students.read")) return Results.Forbid();
+            var tid = tenant.TenantId;
+            if (!await db.ClassGroups.AnyAsync(x => x.TenantId == tid && x.Id == classId, ct)) return Results.NotFound();
+            var term = await db.AcademicTerms.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tid && x.Id == academicTermId && x.IsActive, ct);
+            if (term is null) return Results.NotFound();
+            var enrollments = await db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tid && x.Student.TenantId == tid &&
+                x.AcademicSessionId == term.AcademicSessionId).OrderBy(x => x.Student.LastName).ThenBy(x => x.Student.FirstName)
+                .ThenBy(x => x.Student.AdmissionNumber).Select(x => new { x.StudentId, x.ClassGroupId, x.EnrollmentDate, x.IsActive }).ToListAsync(ct);
+            var archivedPlacements = await SubjectOfferingHistory.ResolvePlacementsAsync(db, tid,
+                enrollments.Select(x => x.StudentId).Distinct().ToArray(), term.AcademicSessionId, term.EndDate, ct);
+            var ids = new List<Guid>();
+            foreach (var row in enrollments)
+            {
+                var archived = archivedPlacements.GetValueOrDefault(row.StudentId);
+                if (archived?.ClassId == classId || (archived is null && row.ClassGroupId == classId && row.EnrollmentDate <= term.EndDate && row.IsActive))
+                    ids.Add(row.StudentId);
+            }
+            return Results.Ok(ids.Distinct().ToArray());
+        }).RequireAuthorization();
+
+        app.MapMethods("/api/students/{studentId:guid}/report-preview", ["GET", "PUT"], async (
+            HttpRequest request,
             Guid studentId,
             Guid? academicTermId,
             SchoolPlatformDbContext database,
@@ -36,21 +79,44 @@ public static class StudentReportPreviewEndpoints
 
             if (student is null) return Results.NotFound();
 
+            var requestedTerm = adminAccess && academicTermId.HasValue
+                ? await database.AcademicTerms.AsNoTracking().Where(x => x.TenantId == tenantId && x.Id == academicTermId.Value)
+                    .Select(x => new { x.AcademicSessionId, x.EndDate }).SingleOrDefaultAsync(cancellationToken)
+                : null;
+            if (adminAccess && academicTermId.HasValue && requestedTerm is null)
+                return Results.BadRequest(new { error = "Academic term was not found for this school." });
+
+            var historicalSessionId = requestedTerm?.AcademicSessionId;
+            var historicalEnd = requestedTerm?.EndDate;
+            var archived = requestedTerm is not null
+                ? await SubjectOfferingHistory.ResolvePlacementAsync(database, tenantId, studentId, requestedTerm.AcademicSessionId, requestedTerm.EndDate, cancellationToken)
+                : null;
+            var archivedEnrollmentId = archived?.EnrollmentId;
             // Inactive / withdrawn students may still have historical reports.
             var enrollment = await database.StudentEnrollments.AsNoTracking()
-                .Where(x => x.TenantId == tenantId && x.StudentId == studentId)
-                .OrderByDescending(x => x.IsCurrent)
+                .Where(x => x.TenantId == tenantId && x.StudentId == studentId &&
+                    (!historicalSessionId.HasValue || (x.AcademicSessionId == historicalSessionId &&
+                        (archivedEnrollmentId.HasValue ? x.Id == archivedEnrollmentId : x.EnrollmentDate <= historicalEnd))))
+                .OrderByDescending(x => !historicalSessionId.HasValue && x.IsCurrent)
                 .ThenByDescending(x => x.EnrollmentDate)
+                .ThenByDescending(x => x.IsCurrent)
                 .Select(x => new
                 {
                     x.AcademicSessionId, SessionName = x.AcademicSession.Name,
                     x.ClassGroupId, ClassName = x.ClassGroup.Name,
-                    x.IsCurrent, x.IsActive
+                    x.Id, x.IsCurrent, x.IsActive
                 })
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (enrollment is null)
                 return Results.Conflict(new { error = "Student has no enrollment to report against." });
+
+            if (archived is not null)
+            {
+                var archivedClassName = await database.ClassGroups.AsNoTracking().Where(x => x.TenantId == tenantId && x.Id == archived.ClassId)
+                    .Select(x => x.Name).SingleAsync(cancellationToken);
+                enrollment = enrollment with { ClassGroupId = archived.ClassId, ClassName = archivedClassName };
+            }
 
             if (!adminAccess)
             {
@@ -81,7 +147,7 @@ public static class StudentReportPreviewEndpoints
                 .Where(x => x.TenantId == tenantId &&
                     x.AcademicSessionId == enrollment.AcademicSessionId && x.IsActive)
                 .OrderBy(x => x.SortOrder)
-                .Select(x => new { x.Id, x.Name, x.SortOrder })
+                .Select(x => new { x.Id, x.Name, x.SortOrder, x.StartDate, x.EndDate, x.ResumeDate })
                 .ToListAsync(cancellationToken);
 
             var chosen = academicTermId.HasValue
@@ -91,48 +157,85 @@ public static class StudentReportPreviewEndpoints
             if (chosen is null)
                 return Results.BadRequest(new { error = "Selected term is not in this student's enrolled session." });
 
+            var termOptions = adminAccess
+                ? await database.AcademicTerms.AsNoTracking().Where(x => x.TenantId == tenantId && x.IsActive &&
+                    database.StudentEnrollments.Any(e => e.TenantId == tenantId && e.StudentId == studentId && e.AcademicSessionId == x.AcademicSessionId))
+                    .OrderByDescending(x => x.StartDate).Select(x => new { x.Id, Name = x.AcademicSession.Name + " · " + x.Name }).ToListAsync(cancellationToken)
+                : terms.Select(x => new { x.Id, x.Name }).ToList();
+            var commentScope = $"report.teacher_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            var canEditComment = currentUser.HasPermission("students.update");
+            var detailsScope = $"report.student_details:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            if (HttpMethods.IsPut(request.Method))
+            {
+                if (!canEditComment || !academicTermId.HasValue) return Results.Forbid();
+                CommentInput? input;
+                try { input = await request.ReadFromJsonAsync<CommentInput>(cancellationToken); }
+                catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+                if (input?.Comment is null || input.Comment.Length > 1200 || input.Comment.Count(c => c == '\n') > 8)
+                    return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
+                if (input.Details is { } details)
+                {
+                    if (details.SchoolOpened is < 0 || details.Present is < 0 || details.Absent is < 0 ||
+                        details.SchoolOpened is > 366 || details.Present is > 366 || details.Absent is > 366 ||
+                        (details.SchoolOpened is int opened && ((details.Present ?? 0) + (details.Absent ?? 0) > opened)) ||
+                        (details.Ratings is not null && details.Ratings.Any(kv => !RatingKeys.Contains(kv.Key) || kv.Value is < 1 or > 3)))
+                        return Results.BadRequest(new { error = "Attendance must be consistent and domain ratings must be from 1 to 3." });
+                    database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, detailsScope, "StudentReport", studentId,
+                        newValuesJson: System.Text.Json.JsonSerializer.Serialize(details)));
+                }
+                database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
+                    newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim())));
+                await database.SaveChangesAsync(cancellationToken);
+                return Results.NoContent();
+            }
+            var commentJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == commentScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var teacherComment = commentJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentJson);
+            var detailsJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == detailsScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var reportDetails = detailsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<ReportDetails>(detailsJson);
+            var gradeJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var gradeBands = gradeJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeJson);
+            var frozen = await SubjectOfferingHistory.GetSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
+            var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
+                frozen?.Members is null;
+
             var classInfo = await database.ClassGroups.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.Id == enrollment.ClassGroupId)
                 .Select(x => new { x.UsesCustomSubjectOffering })
                 .SingleAsync(cancellationToken);
 
-            var offeredSubjects = classInfo.UsesCustomSubjectOffering
-                ? await database.ClassSubjects.AsNoTracking()
-                    .Where(x => x.TenantId == tenantId &&
-                        x.ClassGroupId == enrollment.ClassGroupId && x.IsActive && x.Subject.IsActive)
-                    .Select(x => new ReportSubject(x.SubjectId, x.Subject.Name))
-                    .ToListAsync(cancellationToken)
-                : await database.TeachingAssignments.AsNoTracking()
-                    .Where(x => x.TenantId == tenantId &&
-                        x.AcademicSessionId == enrollment.AcademicSessionId &&
-                        x.ClassGroupId == enrollment.ClassGroupId && x.IsActive && x.Subject.IsActive)
-                    .Select(x => new ReportSubject(x.SubjectId, x.Subject.Name))
-                    .Distinct()
-                    .ToListAsync(cancellationToken);
+            var defaultIds = frozen?.SubjectIds ?? await SubjectOfferingHistory.ResolveDefaultsAsync(database, tenantId, enrollment.ClassGroupId,
+                enrollment.AcademicSessionId, chosen.Id, classInfo.UsesCustomSubjectOffering, cancellationToken);
+            var offeredSubjects = await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && defaultIds.Contains(x.Id))
+                .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken);
 
             // Resolve explicit membership from the class's real parallel timetable groups.
             // A mark is evidence to REVIEW, not permission to auto-enrol a child.
-            var memberRows = await database.ParallelSubjectGroupMembers.AsNoTracking()
+            var memberRows = frozen?.Members ?? await database.ParallelSubjectGroupMembers.AsNoTracking()
                 .Where(m => m.TenantId == tenantId && m.ParallelSubjectGroup.TenantId == tenantId &&
                     m.ParallelSubjectGroup.IsActive &&
                     m.ParallelSubjectGroup.AcademicSessionId == enrollment.AcademicSessionId &&
                     m.ParallelSubjectGroup.ClassGroupId == enrollment.ClassGroupId &&
                     m.ClassSubject.IsActive && m.ClassSubject.ClassGroupId == enrollment.ClassGroupId)
-                .Select(m => new { GroupId = m.ParallelSubjectGroupId,
-                    GroupName = m.ParallelSubjectGroup.DisplayName,
-                    m.ClassSubject.SubjectId, SubjectName = m.ClassSubject.Subject.Name })
-                .ToListAsync(cancellationToken);
-            var groupChoices = await database.StudentParallelSubjectChoices.AsNoTracking()
+                .Select(m => new SubjectOfferingHistory.ParallelMember(m.ParallelSubjectGroupId,
+                    m.ParallelSubjectGroup.DisplayName, m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name))
+                .ToArrayAsync(cancellationToken);
+            var groupChoices = frozen?.Choices?.Where(c => c.StudentId == studentId).ToArray() ?? await database.StudentParallelSubjectChoices.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.StudentId == studentId &&
                     x.AcademicSessionId == enrollment.AcademicSessionId &&
                     x.ClassGroupId == enrollment.ClassGroupId)
-                .Select(x => new { x.ParallelSubjectGroupId, x.SubjectId })
-                .ToListAsync(cancellationToken);
+                .Select(x => new SubjectOfferingHistory.ParallelChoice(x.StudentId, x.ParallelSubjectGroupId, x.SubjectId))
+                .ToArrayAsync(cancellationToken);
             var parallelGroups = memberRows.GroupBy(x => x.GroupId).Select(g => new
             {
                 groupId = g.Key,
                 groupName = g.First().GroupName ?? "Parallel subject choice",
-                selectedSubjectId = groupChoices.Where(c => c.ParallelSubjectGroupId == g.Key &&
+                selectedSubjectId = groupChoices.Where(c => c.GroupId == g.Key &&
                     g.Any(m => m.SubjectId == c.SubjectId)).Select(c => (Guid?)c.SubjectId).FirstOrDefault(),
                 options = g.GroupBy(m => m.SubjectId).Select(m => new
                     { subjectId = m.Key, subjectName = m.First().SubjectName }).ToArray()
@@ -145,6 +248,15 @@ public static class StudentReportPreviewEndpoints
                 .Select(g => g.selectedSubjectId!.Value).ToHashSet();
             offeredSubjects = offeredSubjects.Where(x =>
                 !parallelIds.Contains(x.Id) || selectedIds.Contains(x.Id)).ToList();
+
+            var revisions = await database.Set<StudentSubjectOfferingChange>().AsNoTracking()
+                .Where(x => x.TenantId == tenantId && x.EnrollmentId == enrollment.Id && x.ClassGroupId == enrollment.ClassGroupId && x.AcademicTermId == chosen.Id)
+                .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).ToListAsync(cancellationToken);
+            var latestRevisions = revisions.GroupBy(x => x.SubjectId).ToDictionary(x => x.Key, x => x.First().Selection);
+            offeredSubjects.RemoveAll(x => latestRevisions.GetValueOrDefault(x.Id) == "Exclude");
+            var individualIds = latestRevisions.Where(x => x.Value == "Include" && !parallelIds.Contains(x.Key)).Select(x => x.Key).ToArray();
+            offeredSubjects.AddRange(await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && individualIds.Contains(x.Id))
+                .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken));
 
             var assessmentRows = await database.AcademicAssessments.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.IsActive &&
@@ -364,7 +476,19 @@ public static class StudentReportPreviewEndpoints
                 enrollment.IsActive,
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
-                terms,
+                teacherComment,
+                gradeBands,
+                schoolOpened = reportDetails?.SchoolOpened,
+                present = reportDetails?.Present,
+                absent = reportDetails?.Absent,
+                ratings = reportDetails?.Ratings,
+                canConfigureGradeScale = currentUser.HasPermission("academics.configure"),
+                canEditComment,
+                historyUnconfirmed,
+                nextTermBegins = terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.ResumeDate ??
+                    terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.StartDate,
+                previousTermId = terms.LastOrDefault(x => x.SortOrder < chosen.SortOrder)?.Id,
+                terms = termOptions,
                 subjects,
                 totalSubjects = subjects.Length,
                 subjectsWithMarksComplete = subjects.Count(x => x.MarksComplete),
@@ -400,6 +524,13 @@ public static class StudentReportPreviewEndpoints
             });
         }).RequireAuthorization();
     }
+
+    private const string GradeScaleAction = "report.grade_scale.configured";
+    private sealed record GradeBand(decimal Minimum, string Grade, string Description);
+    private static readonly HashSet<string> RatingKeys = ["Neatness", "Politeness", "Cooperation with others", "Health",
+        "Attitude to school work", "Attentiveness", "Relationship with teachers", "Verbal fluency", "Games", "Sports"];
+    private sealed record CommentInput(string? Comment, ReportDetails? Details);
+    private sealed record ReportDetails(int? SchoolOpened, int? Present, int? Absent, Dictionary<string, int>? Ratings);
 
     private static string Grade(decimal percent) => percent >= 70m ? "A" :
         percent >= 60m ? "B" : percent >= 50m ? "C" : percent >= 40m ? "D" : "F";

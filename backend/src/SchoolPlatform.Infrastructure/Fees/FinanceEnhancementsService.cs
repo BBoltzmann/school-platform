@@ -175,11 +175,14 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
 
     public async Task<CarryForwardResult> CarryForwardAsync(CarryForwardRequest request, CancellationToken ct = default)
     {
+        await ValidateCarryPeriodsAsync(request, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var existing = await db.CarryForwardRuns.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.IdempotencyKey == request.IdempotencyKey, ct);
+        if (existing is not null && (existing.SourceSessionId != request.SourceSessionId || existing.SourceTermId != request.SourceTermId || existing.TargetSessionId != request.TargetSessionId || existing.TargetTermId != request.TargetTermId))
+            throw new InvalidOperationException("This carry-forward key belongs to a different pair of periods.");
         if (existing is not null) return new(existing.Id, await db.CarryForwardEntries.CountAsync(x => x.TenantId == TenantId && x.CarryForwardRunId == existing.Id, ct), await db.CarryForwardEntries.Where(x => x.TenantId == TenantId && x.CarryForwardRunId == existing.Id && x.IsDebit).SumAsync(x => (decimal?)x.Amount, ct) ?? 0, await db.CarryForwardEntries.Where(x => x.TenantId == TenantId && x.CarryForwardRunId == existing.Id && !x.IsDebit).SumAsync(x => (decimal?)x.Amount, ct) ?? 0, true);
         var students = await db.Students.AsNoTracking().Where(x => x.TenantId == TenantId && x.IsActive && (request.StudentIds == null || request.StudentIds.Contains(x.Id))).Select(x => x.Id).ToListAsync(ct);
         var balances = await BalanceMapAsync(request.SourceSessionId, request.SourceTermId, students, ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var run = new CarryForwardRun(TenantId, request.SourceSessionId, request.SourceTermId, request.TargetSessionId, request.TargetTermId, request.IdempotencyKey, user.UserId); db.CarryForwardRuns.Add(run); await db.SaveChangesAsync(ct);
         decimal debit = 0, credit = 0; var count = 0;
         foreach (var (studentId, balance) in balances)
@@ -197,7 +200,28 @@ public sealed class FinanceEnhancementsService(SchoolPlatformDbContext db, ITena
     }
 
     private async Task<CarryForwardPreviewResult> SummarizeCarryAsync(CarryForwardRequest request, CancellationToken ct)
-    { var ids = await db.Students.AsNoTracking().Where(x => x.TenantId == TenantId && x.IsActive && (request.StudentIds == null || request.StudentIds.Contains(x.Id))).Select(x => x.Id).ToListAsync(ct); var map = await BalanceMapAsync(request.SourceSessionId, request.SourceTermId, ids, ct); var debit = map.Values.Where(x => x > 0).ToList(); var credit = map.Values.Where(x => x < 0).ToList(); return new(ids.Count, debit.Count, debit.Sum(), credit.Count, credit.Sum(x => Math.Abs(x)), map.Count(x => x.Value == 0), map.Where(x => x.Value != 0).Select(x => new CarryForwardStudentPreview(x.Key, x.Value, x.Value > 0)).ToList()); }
+    { await ValidateCarryPeriodsAsync(request, ct); var ids = await db.Students.AsNoTracking().Where(x => x.TenantId == TenantId && x.IsActive && (request.StudentIds == null || request.StudentIds.Contains(x.Id))).Select(x => x.Id).ToListAsync(ct); var map = await BalanceMapAsync(request.SourceSessionId, request.SourceTermId, ids, ct); var debit = map.Values.Where(x => x > 0).ToList(); var credit = map.Values.Where(x => x < 0).ToList(); return new(ids.Count, debit.Count, debit.Sum(), credit.Count, credit.Sum(x => Math.Abs(x)), map.Count(x => x.Value == 0), map.Where(x => x.Value != 0).Select(x => new CarryForwardStudentPreview(x.Key, x.Value, x.Value > 0)).ToList()); }
+
+    private async Task ValidateCarryPeriodsAsync(CarryForwardRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length > 200 ||
+            (request.SourceSessionId == request.TargetSessionId && (request.SourceTermId == request.TargetTermId || !request.SourceTermId.HasValue)))
+            throw new InvalidOperationException("Choose different source and destination periods.");
+        foreach (var (sessionId, termId) in new[] { (request.SourceSessionId, request.SourceTermId), (request.TargetSessionId, request.TargetTermId) })
+        {
+            if (!await db.AcademicSessions.AnyAsync(x => x.TenantId == TenantId && x.Id == sessionId, ct) ||
+                (termId.HasValue && !await db.AcademicTerms.AnyAsync(x => x.TenantId == TenantId && x.AcademicSessionId == sessionId && x.Id == termId, ct)))
+                throw new InvalidOperationException("Both academic periods must belong to this school.");
+        }
+        if (request.TargetTermId.HasValue)
+        {
+            var sourceEnd = request.SourceTermId.HasValue
+                ? await db.AcademicTerms.Where(x => x.TenantId == TenantId && x.Id == request.SourceTermId).Select(x => x.EndDate).SingleAsync(ct)
+                : await db.AcademicSessions.Where(x => x.TenantId == TenantId && x.Id == request.SourceSessionId).Select(x => x.EndDate).SingleAsync(ct);
+            var targetStart = await db.AcademicTerms.Where(x => x.TenantId == TenantId && x.Id == request.TargetTermId).Select(x => x.StartDate).SingleAsync(ct);
+            if (targetStart <= sourceEnd) throw new InvalidOperationException("The destination term must start after the source period ends.");
+        }
+    }
 
     private async Task<Dictionary<Guid, decimal>> BalanceMapAsync(Guid sessionId, Guid? termId, IReadOnlyCollection<Guid> students, CancellationToken ct)
     {

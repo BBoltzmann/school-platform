@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  useEffect,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -61,8 +60,9 @@ export function LevelActions({
   const [error, setError] =
     useState<string | null>(null);
 
-  useEffect(() => {
-    if (!editOpen) {
+  function handleOpenChange(next: boolean) {
+    setEditOpen(next);
+    if (!next) {
       return;
     }
 
@@ -70,12 +70,7 @@ export function LevelActions({
     setCategory(level.category);
     setSortOrder(level.sortOrder);
     setError(null);
-  }, [
-    editOpen,
-    level.name,
-    level.category,
-    level.sortOrder,
-  ]);
+  }
 
   async function updateLevel(
     event: FormEvent<HTMLFormElement>
@@ -210,7 +205,7 @@ export function LevelActions({
 
       <Dialog
         open={editOpen}
-        onOpenChange={setEditOpen}
+        onOpenChange={handleOpenChange}
       >
         <DialogContent>
           <DialogHeader>

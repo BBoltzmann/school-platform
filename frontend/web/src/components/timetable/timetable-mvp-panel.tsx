@@ -81,21 +81,18 @@ export function TimetableMvpPanel({
     useState<ViewMode>("class");
 
   const [
-    selectedClassId,
+    chosenClassId,
     setSelectedClassId,
   ] = useState("");
 
   const [
-    selectedTeacherId,
+    chosenTeacherId,
     setSelectedTeacherId,
   ] = useState("");
   const selectedTermName = terms.find(term => term.id === selectedTermId)?.name ?? "";
 
   useEffect(() => {
-    if (!selectedTermId) {
-      setTimetable(null);
-      return;
-    }
+    if (!selectedTermId) return;
 
     let cancelled = false;
 
@@ -228,17 +225,8 @@ export function TimetableMvpPanel({
         );
     }, [timetable]);
 
-  useEffect(() => {
-    setSelectedClassId(
-      classes[0]?.id ?? ""
-    );
-  }, [classes]);
-
-  useEffect(() => {
-    setSelectedTeacherId(
-      teachers[0]?.id ?? ""
-    );
-  }, [teachers]);
+  const selectedClassId = classes.some(x=>x.id===chosenClassId) ? chosenClassId : classes[0]?.id ?? "";
+  const selectedTeacherId = teachers.some(x=>x.id===chosenTeacherId) ? chosenTeacherId : teachers[0]?.id ?? "";
 
   async function generate() {
     if (!selectedTermId) {

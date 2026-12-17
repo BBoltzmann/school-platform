@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  useEffect,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -63,8 +62,9 @@ export function SubjectActions({
   const [error, setError] =
     useState<string | null>(null);
 
-  useEffect(() => {
-    if (!editOpen) {
+  function handleOpenChange(next: boolean) {
+    setEditOpen(next);
+    if (!next) {
       return;
     }
 
@@ -72,12 +72,7 @@ export function SubjectActions({
     setCode(subject.code);
     setCategory(subject.category);
     setError(null);
-  }, [
-    editOpen,
-    subject.name,
-    subject.code,
-    subject.category,
-  ]);
+  }
 
   async function updateSubject(
     event: FormEvent<HTMLFormElement>
@@ -210,7 +205,7 @@ export function SubjectActions({
 
       <Dialog
         open={editOpen}
-        onOpenChange={setEditOpen}
+        onOpenChange={handleOpenChange}
       >
         <DialogContent>
           <DialogHeader>

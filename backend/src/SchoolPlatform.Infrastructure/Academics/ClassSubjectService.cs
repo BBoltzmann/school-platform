@@ -28,6 +28,8 @@ public sealed class ClassSubjectService(SchoolPlatformDbContext database, ITenan
         var ids = request.SubjectIds.Distinct().ToArray();
         var subjects = await database.Subjects.Where(x => x.TenantId == tenantId && x.IsActive && ids.Contains(x.Id)).ToListAsync(cancellationToken);
         if (subjects.Count != ids.Length) throw new InvalidOperationException("One or more subjects were not found for this school.");
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(database, tenantId, classGroupId, null,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         var existing = await database.ClassSubjects.Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId).ToListAsync(cancellationToken);
         var requested = ids.ToHashSet();
         var removed = existing.Where(x => !requested.Contains(x.SubjectId)).ToList();
@@ -80,6 +82,8 @@ public sealed class ClassSubjectService(SchoolPlatformDbContext database, ITenan
         foreach (var group in groups)
             group.Deactivate();
 
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(database, tenantId, classGroupId, null,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         var existing = await database.ClassSubjects.Where(x => x.TenantId == tenantId && x.ClassGroupId == classGroupId).ToListAsync(cancellationToken);
         foreach (var offering in existing)
             offering.Deactivate();

@@ -1,3 +1,4 @@
+using SchoolPlatform.Infrastructure.Academics;
 using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -60,11 +61,46 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
         var offered = await db.ClassSubjects.AsNoTracking().Where(x => x.TenantId == tid && x.IsActive &&
             x.ClassGroup.IsActive && x.Subject.IsActive)
             .Select(x => new { ClassId = x.ClassGroupId, ClassName = x.ClassGroup.Name, x.SubjectId, SubjectName = x.Subject.Name }).ToListAsync(ct);
+        var groups = await GroupsAsync(termId, null, ct);
+        var complexClasses = groups.Select(x=>x.ClassGroupId).ToHashSet();
+        var overrideClasses = await db.Set<StudentSubjectOfferingChange>().AsNoTracking()
+            .Where(x=>x.TenantId==tid && x.AcademicTermId==termId)
+            .Select(x=>x.ClassGroupId).Distinct().ToListAsync(ct);
+        complexClasses.UnionWith(overrideClasses);
+        var customClasses = await db.ClassGroups.AsNoTracking().Where(x=>x.TenantId==tid && x.UsesCustomSubjectOffering)
+            .Select(x=>x.Id).ToListAsync(ct);
+        complexClasses.UnionWith(customClasses);
+        var counts = await db.StudentEnrollments.AsNoTracking().Where(x=>x.TenantId==tid && x.AcademicSessionId==term.AcademicSessionId &&
+            x.IsCurrent && x.IsActive && x.Student.TenantId==tid && x.Student.IsActive)
+            .GroupBy(x=>x.ClassGroupId).Select(g=>new { ClassId=g.Key, Count=g.Select(x=>x.StudentId).Distinct().Count() })
+            .ToDictionaryAsync(x=>x.ClassId,x=>x.Count,ct);
+        var weights = await db.AcademicAssessments.AsNoTracking().Where(x=>x.TenantId==tid && x.AcademicSessionId==term.AcademicSessionId &&
+            x.AcademicTermId==termId && x.IsActive).GroupBy(x=>new {x.ClassGroupId,x.SubjectId})
+            .Select(g=>new {g.Key.ClassGroupId,g.Key.SubjectId,Count=g.Count(),Weight=g.Sum(x=>x.WeightPercentage)}).ToListAsync(ct);
+        var componentLookup = weights.ToDictionary(x=>(x.ClassGroupId,x.SubjectId));
+        var staffing = (await db.TeachingAssignments.AsNoTracking().Where(x=>x.TenantId==tid && x.AcademicSessionId==term.AcademicSessionId &&
+            x.IsActive && x.StaffMember.IsActive && x.StaffMember.IsTeachingStaff)
+            .Select(x=>new {x.ClassGroupId,x.SubjectId}).Distinct().ToListAsync(ct)).Select(x=>(x.ClassGroupId,x.SubjectId)).ToHashSet();
         var rows = new List<ReadinessAssignment>();
         foreach (var pair in assigned.Concat(offered).DistinctBy(x => (x.ClassId, x.SubjectId)).OrderBy(x => x.ClassName).ThenBy(x => x.SubjectName))
-            rows.Add(new(pair.ClassId, pair.ClassName, pair.SubjectId, pair.SubjectName,
-                await SubjectAsync(termId, pair.ClassId, pair.SubjectId, ct)));
-        return new(termId, term.AcademicSessionId, term.AcademicSession.Name, term.Name, rows, await GroupsAsync(termId, null, ct));
+        {
+            AssessmentReadiness readiness;
+            if (complexClasses.Contains(pair.ClassId))
+                readiness = await SubjectAsync(termId,pair.ClassId,pair.SubjectId,ct);
+            else
+            {
+                var active = counts.GetValueOrDefault(pair.ClassId);
+                var components = componentLookup.GetValueOrDefault((pair.ClassId,pair.SubjectId));
+                var reasons = new List<string>();
+                if (active == 0) reasons.Add("no_active_students");
+                if (components is null) reasons.Add("missing_components");
+                else if (components.Weight != 100m) reasons.Add("incomplete_weight");
+                if (!staffing.Contains((pair.ClassId,pair.SubjectId))) reasons.Add("missing_teaching_assignment");
+                readiness = new(reasons,active,active,0,components?.Count ?? 0,components?.Weight ?? 0m);
+            }
+            rows.Add(new(pair.ClassId,pair.ClassName,pair.SubjectId,pair.SubjectName,readiness));
+        }
+        return new(termId, term.AcademicSessionId, term.AcademicSession.Name, term.Name, rows, groups);
     }
 
     private async Task<AcademicTerm> TermAsync(Guid termId, CancellationToken ct) =>
@@ -132,6 +168,8 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
             var group = await db.ParallelSubjectGroups.SingleOrDefaultAsync(g => g.TenantId == tid && g.Id == review.GroupId &&
                 g.ClassGroupId == review.ClassGroupId && g.AcademicSessionId == review.AcademicSessionId && (g.IsActive || g.IsDraft), ct)
                 ?? throw new InvalidOperationException("Parallel group was not found in this class and session.");
+            await SubjectOfferingHistory.CaptureClosedTermsAsync(db, tid, review.ClassGroupId, review.AcademicSessionId,
+                DateOnly.FromDateTime(DateTime.UtcNow), ct);
             var snapshot = (await GroupsAsync(review.AcademicTermId, review.ClassGroupId, ct)).Single(g => g.GroupId == group.Id);
             if (review.Choices.Select(c => c.StudentId).Distinct().Count() != review.Choices.Count)
                 throw new InvalidOperationException("Each student must have only one choice per group.");

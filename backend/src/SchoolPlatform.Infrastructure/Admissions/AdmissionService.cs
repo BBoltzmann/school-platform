@@ -254,6 +254,7 @@ public sealed class AdmissionService : IAdmissionService
         Guid applicationId,
         CancellationToken cancellationToken = default)
     {
+        await using var transaction = await BeginDecisionAsync(applicationId, cancellationToken);
         var application =
             await GetTrackedApplicationAsync(
                 applicationId,
@@ -264,6 +265,7 @@ public sealed class AdmissionService : IAdmissionService
         await _database.SaveChangesAsync(
             cancellationToken);
 
+        await transaction.CommitAsync(cancellationToken);
         return await GetRequiredApplicationAsync(
             applicationId,
             cancellationToken);
@@ -274,6 +276,7 @@ public sealed class AdmissionService : IAdmissionService
         AdmissionDecisionRequest request,
         CancellationToken cancellationToken = default)
     {
+        await using var transaction = await BeginDecisionAsync(applicationId, cancellationToken);
         var application =
             await GetTrackedApplicationAsync(
                 applicationId,
@@ -284,6 +287,7 @@ public sealed class AdmissionService : IAdmissionService
         await _database.SaveChangesAsync(
             cancellationToken);
 
+        await transaction.CommitAsync(cancellationToken);
         return await GetRequiredApplicationAsync(
             applicationId,
             cancellationToken);
@@ -294,6 +298,7 @@ public sealed class AdmissionService : IAdmissionService
         AdmissionDecisionRequest request,
         CancellationToken cancellationToken = default)
     {
+        await using var transaction = await BeginDecisionAsync(applicationId, cancellationToken);
         var application =
             await GetTrackedApplicationAsync(
                 applicationId,
@@ -304,6 +309,7 @@ public sealed class AdmissionService : IAdmissionService
         await _database.SaveChangesAsync(
             cancellationToken);
 
+        await transaction.CommitAsync(cancellationToken);
         return await GetRequiredApplicationAsync(
             applicationId,
             cancellationToken);
@@ -315,6 +321,7 @@ public sealed class AdmissionService : IAdmissionService
         CancellationToken cancellationToken = default)
     {
         var tenantId = _tenantContext.TenantId;
+        await using var transaction = await BeginDecisionAsync(applicationId, cancellationToken);
 
         var application =
             await _database.AdmissionApplications
@@ -399,11 +406,6 @@ public sealed class AdmissionService : IAdmissionService
             application.AcademicSession.StartDate,
             application.AcademicSession.EndDate);
 
-        await using var transaction =
-            await _database.Database
-                .BeginTransactionAsync(
-                    cancellationToken);
-
         try
         {
             var student = new Student(
@@ -463,6 +465,25 @@ public sealed class AdmissionService : IAdmissionService
         return await GetRequiredApplicationAsync(
             applicationId,
             cancellationToken);
+    }
+
+    private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginDecisionAsync(Guid applicationId, CancellationToken ct)
+    {
+        var transaction = await _database.Database.BeginTransactionAsync(ct);
+        try
+        {
+            if (_database.Database.IsNpgsql())
+                await _database.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT 1 FROM admission_applications WHERE "Id" = {applicationId} AND "TenantId" = {_tenantContext.TenantId}
+                    FOR UPDATE
+                    """, ct);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
     }
 
     private async Task CreateOrLinkGuardianAsync(

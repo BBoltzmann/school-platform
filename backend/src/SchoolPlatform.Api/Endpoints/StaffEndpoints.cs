@@ -17,7 +17,7 @@ public static class StaffEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.read"))
+                        "staff.read"))
                 {
                     return Results.Forbid();
                 }
@@ -39,7 +39,7 @@ public static class StaffEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.read"))
+                        "staff.read"))
                 {
                     return Results.Forbid();
                 }
@@ -64,7 +64,7 @@ public static class StaffEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.create"))
+                        "staff.create"))
                 {
                     return Results.Forbid();
                 }
@@ -109,7 +109,7 @@ public static class StaffEndpoints
                 CancellationToken cancellationToken) =>
             {
                 if (!currentUser.HasPermission(
-                        "students.update"))
+                        "staff.update"))
                 {
                     return Results.Forbid();
                 }

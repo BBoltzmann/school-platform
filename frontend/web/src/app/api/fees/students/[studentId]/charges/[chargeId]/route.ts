@@ -17,9 +17,10 @@ export async function PATCH(request: Request, context: Context) {
   return NextResponse.json(result, { status: response.status });
 }
 
-export async function DELETE(_request: Request, context: Context) {
+export async function DELETE(request: Request, context: Context) {
   const { studentId, chargeId } = await context.params;
-  const response = await authenticatedBackendFetch(`/api/fees/students/${studentId}/charges/${chargeId}`, { method: "DELETE" });
+  const query = new URL(request.url).searchParams;
+  const response = await authenticatedBackendFetch(`/api/fees/students/${studentId}/charges/${chargeId}?${query}`, { method: "DELETE" });
   if (!response) return NextResponse.json({ error: "Not authenticated." }, { status: 401 });
   const text = await response.text();
   let result: unknown = null;

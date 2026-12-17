@@ -71,6 +71,7 @@ public interface IFeesService
         Guid studentId,
         Guid chargeId,
         UpdateOptionalFeeChargeRequest request,
+        Guid? actorId,
         CancellationToken cancellationToken = default);
 
     Task RemoveStudentChargeAsync(
@@ -86,18 +87,19 @@ public interface IFeesService
     Task<FeePaymentResult> RecordPaymentAsync(
         Guid studentId,
         RecordFeePaymentRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid? actorId = null);
 
     Task ReversePaymentAsync(
         Guid paymentId,
         ReverseFeePaymentRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? actorId = null);
 
     Task VoidPaymentAsync(
         Guid studentId,
         Guid paymentId,
         ReverseFeePaymentRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? actorId = null);
 
     Task<IReadOnlyCollection<OutstandingStudentResult>> GetOutstandingAsync(
         Guid academicTermId,

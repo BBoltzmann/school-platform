@@ -312,7 +312,7 @@ export function AddGuardianDialog({
     }
   }
 
-  function RelationshipFields() {
+  function renderRelationshipFields() {
     return (
       <>
         <div className="space-y-2">
@@ -639,7 +639,7 @@ export function AddGuardianDialog({
               </div>
             </div>
 
-            <RelationshipFields />
+            {renderRelationshipFields()}
 
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -751,7 +751,7 @@ export function AddGuardianDialog({
               </div>
             )}
 
-            <RelationshipFields />
+            {renderRelationshipFields()}
 
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

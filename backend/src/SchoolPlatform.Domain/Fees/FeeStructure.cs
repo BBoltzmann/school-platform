@@ -14,8 +14,9 @@ public sealed class FeeStructure : TenantEntity
         Guid academicTermId,
         string name,
         string audienceType,
-        Guid? audienceId)
+        Guid? audienceId, Guid? structureId = null)
     {
+        if (structureId.HasValue) Id = structureId.Value;
         TenantId = tenantId;
         AcademicSessionId = academicSessionId;
         AcademicTermId = academicTermId;

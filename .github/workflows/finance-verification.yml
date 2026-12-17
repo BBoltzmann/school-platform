@@ -4,12 +4,67 @@ on:
   pull_request:
     branches: [master]
   push:
-    branches: [arena/finance-fee-management-fixes]
+    branches: [arena/finance-fee-management-fixes, arena/9b80aee4-school-platform]
 
 permissions:
   contents: read
 
 jobs:
+  finance-postgres:
+    if: github.ref == 'refs/heads/arena/9b80aee4-school-platform'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: finance_test
+          POSTGRES_PASSWORD: disposable-test-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U finance_test -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      SCHOOL_AUTH_TEST_POSTGRES_CONNECTION: Host=127.0.0.1;Port=5433;Database=postgres;Username=finance_test;Password=disposable-test-only
+      SCHOOL_BENCHMARK_OUTPUT: /tmp/school-api-benchmarks.md
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test backend/SchoolPlatform.sln -m:1 --logger 'console;verbosity=normal' --logger trx
+      - name: Publish backend test totals
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import xml.etree.ElementTree as ET
+          for path in sorted(Path('backend/tests').glob('*/TestResults/*.trx')):
+              document = ET.parse(path)
+              counts = document.find('.//{*}Counters').attrib
+              for failed in document.findall('.//{*}UnitTestResult[@outcome="Failed"]')[:8]:
+                  detail = failed.findtext('.//{*}Message', default='')
+                  print('::error title=Backend test failure::' + (failed.attrib['testName'] + ': ' + detail).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')[:1600])
+              message = f"{path.parent.parent.name}: {counts['passed']} passed, {counts['failed']} failed, {counts['notExecuted']} not executed"
+              print(f"::notice title=Backend test totals::{message}")
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                  summary.write(message + '\n\n')
+          PY
+      - name: Publish PostgreSQL API benchmark
+        if: always()
+        run: |
+          if [ -s /tmp/school-api-benchmarks.md ]; then
+            { echo '### Synthetic PostgreSQL 17 authenticated API benchmark'; cat /tmp/school-api-benchmarks.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-school-api-benchmarks
+          path: /tmp/school-api-benchmarks.md
+
+
   build:
     name: Production frontend build
     runs-on: ubuntu-latest
@@ -23,6 +78,21 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend/web
         run: npm ci
+      - name: Frontend lint
+        working-directory: frontend/web
+        run: npm run lint -- --max-warnings=0
+      - name: Frontend tests, PDF pagination, and TypeScript
+        working-directory: frontend/web
+        env:
+          REPORT_SAMPLE_DIR: report-samples
+        run: |
+          npm test
+          npx tsc --noEmit
+      - name: Upload sample report PDFs
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-a4-report-cards
+          path: frontend/web/report-samples/*.pdf
       - name: Production frontend build
         working-directory: frontend/web
         run: npm run build

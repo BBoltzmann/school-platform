@@ -99,7 +99,6 @@ export function DiscountsWorkspace({ setup, canConfigure = true }: { setup: Setu
             skipFirstReset.current = false;
             return;
         }
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         clearPreview();
     }, [definitionId, audience, termId, levelId, classId, structureId, selectedStudentId, overrideInput]);
 

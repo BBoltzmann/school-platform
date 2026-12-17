@@ -16,6 +16,72 @@ namespace SchoolPlatform.IntegrationTests;
 
 public sealed class AssessmentEligibilityTests
 {
+    [PostgresTimetableFact]
+    public async Task IndividualOfferingsGateMarksAndPreserveHistoricalGradebookScores()
+    {
+        await using var f = await Fixture.Create();
+        var core = new Subject(f.TenantId, "Individual core", "IND-CORE", "Core");
+        var extra = new Subject(f.TenantId, "Individual extra", "IND-EXTRA", "Elective");
+        var coreAssessment = new AcademicAssessment(f.TenantId, f.Session.Id, f.Term.Id, f.Class.Id, core.Id, "Test", "Core", 20, 100, 1);
+        var extraAssessment = new AcademicAssessment(f.TenantId, f.Session.Id, f.Term.Id, f.Class.Id, extra.Id, "Test", "Extra", 20, 100, 1);
+        var later = new AcademicTerm(f.TenantId, f.Session.Id, "Different term", new(2027, 1, 1), new(2027, 4, 1), 2);
+        f.Class.SetSubjectOfferingMode(true);
+        var staff = await f.Db.StaffMembers.SingleAsync(x => x.UserId == f.UserId);
+        f.Db.AddRange(new TeachingAssignment(f.TenantId, staff.Id, f.Session.Id, f.Class.Id, core.Id),
+            new TeachingAssignment(f.TenantId, staff.Id, f.Session.Id, f.Class.Id, extra.Id));
+        f.Db.AddRange(core, extra, coreAssessment, extraAssessment, later, new ClassSubject(f.TenantId, f.Class.Id, core.Id));
+        await f.Db.SaveChangesAsync();
+        Assert.Equal(f.Pupils.Length, (await f.Service.GetScoreSheetAsync(coreAssessment.Id)).Students.Count);
+        Assert.Empty((await f.Service.GetScoreSheetAsync(extraAssessment.Id)).Students);
+        await f.Service.SaveScoresAsync(coreAssessment.Id, new([new(f.Pupils[0].Id, 12)]));
+        var first = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[0].Id && x.IsCurrent);
+        var second = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[1].Id && x.IsCurrent);
+        f.Db.AddRange(
+            new StudentSubjectOfferingChange(f.TenantId, first.Id, f.Class.Id, f.Term.Id, core.Id, "Exclude", f.UserId, "No longer studies the subject"),
+            new StudentSubjectOfferingChange(f.TenantId, second.Id, f.Class.Id, f.Term.Id, extra.Id, "Include", f.UserId, "Individual elective"));
+        await f.Db.SaveChangesAsync();
+        Assert.DoesNotContain((await f.Service.GetScoreSheetAsync(coreAssessment.Id)).Students, x => x.StudentId == first.StudentId);
+        Assert.Equal(second.StudentId, Assert.Single((await f.Service.GetScoreSheetAsync(extraAssessment.Id)).Students).StudentId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.SaveScoresAsync(coreAssessment.Id, new([new(first.StudentId, 18)])));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Service.SaveScoresAsync(extraAssessment.Id, new([new(first.StudentId, 18)])));
+        await f.Service.SaveScoresAsync(extraAssessment.Id, new([new(second.StudentId, 14)]));
+        Assert.Equal(12, await f.Db.AcademicAssessmentScores.Where(x => x.AcademicAssessmentId == coreAssessment.Id && x.StudentId == first.StudentId).Select(x => x.RawScore).SingleAsync());
+        Assert.Contains((await f.Service.GetGradebookAsync(f.Term.Id, f.Class.Id, core.Id)).Students, x => x.StudentId == first.StudentId);
+        Assert.Equal(f.Pupils.Length, await AssessmentEligibility.Eligible(f.Db, f.TenantId, f.Session.Id, later.Id, f.Class.Id, core.Id).CountAsync());
+        var restored = new StudentSubjectOfferingChange(f.TenantId, first.Id, f.Class.Id, f.Term.Id, core.Id, "Inherit", f.UserId, "Restore class default");
+        f.Db.Add(restored);
+        await f.Db.SaveChangesAsync();
+        Assert.Contains((await f.Service.GetScoreSheetAsync(coreAssessment.Id)).Students, x => x.StudentId == first.StudentId);
+        Assert.Equal(2, await f.Db.Set<StudentSubjectOfferingChange>().CountAsync(x => x.EnrollmentId == first.Id));
+    }
+
+    [PostgresTimetableFact]
+    public async Task ClosedTermDefaultsAndPlacementSurviveClassChanges()
+    {
+        await using var f = await Fixture.Create();
+        f.Class.SetSubjectOfferingMode(true);
+        var destination = new ClassGroup(f.TenantId, f.Class.CampusId, f.Class.AcademicLevelId, "Destination");
+        f.Db.Add(destination);
+        var next = new AcademicTerm(f.TenantId, f.Session.Id, "Next term", new(2027, 1, 2), new(2027, 3, 30), 2);
+        f.Db.Add(next);
+        await f.Db.SaveChangesAsync();
+        var enrollment = await f.Db.StudentEnrollments.SingleAsync(x => x.StudentId == f.Pupils[0].Id);
+        var transfer = new DateOnly(2027, 1, 2);
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(f.Db, f.TenantId, f.Class.Id, f.Session.Id, transfer, default);
+        SubjectOfferingHistory.ArchivePlacement(f.Db, f.TenantId, enrollment.StudentId,
+            new(enrollment.Id, f.Session.Id, f.Class.Id, enrollment.EnrollmentDate, transfer));
+        var removed = await f.Db.ClassSubjects.SingleAsync(x => x.ClassGroupId == f.Class.Id && x.SubjectId == f.A.Id);
+        removed.Deactivate();
+        enrollment.UpdatePlacement(destination.AcademicLevelId, destination.Id, transfer);
+        await f.Db.SaveChangesAsync();
+        Assert.Contains(f.A.Id, await SubjectOfferingHistory.ResolveDefaultsAsync(f.Db, f.TenantId, f.Class.Id, f.Session.Id, f.Term.Id, true, default));
+        Assert.DoesNotContain(f.A.Id, await SubjectOfferingHistory.ResolveDefaultsAsync(f.Db, f.TenantId, f.Class.Id, f.Session.Id, next.Id, true, default));
+        var previous = await SubjectOfferingHistory.ResolvePlacementAsync(f.Db, f.TenantId, enrollment.StudentId, f.Session.Id, f.Term.EndDate, default);
+        Assert.Equal(f.Class.Id, previous!.ClassId);
+        Assert.Null(await SubjectOfferingHistory.ResolvePlacementAsync(f.Db, f.TenantId, enrollment.StudentId, f.Session.Id, next.EndDate, default));
+        Assert.Null(await SubjectOfferingHistory.ResolvePlacementAsync(f.Db, Guid.NewGuid(), enrollment.StudentId, f.Session.Id, f.Term.EndDate, default));
+    }
+
     [Fact]
     public async Task ExplicitChoicesAreAuthoritativeAndZeroScoreStudentsRemainVisible()
     {

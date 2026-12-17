@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -56,7 +55,7 @@ export function ChangeStudentPlacementDialog({
   );
 
   const [
-    classGroupId,
+    chosenClassId,
     setClassGroupId,
   ] = useState(
     currentEnrollment
@@ -94,8 +93,9 @@ export function ChangeStudentPlacementDialog({
       ]
     );
 
-  useEffect(() => {
-    if (!open) {
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
       return;
     }
 
@@ -106,6 +106,7 @@ export function ChangeStudentPlacementDialog({
       "";
 
     setAcademicLevelId(levelId);
+    setClassGroupId(currentEnrollment?.classGroupId ?? "");
 
     const date =
       currentEnrollment
@@ -117,29 +118,10 @@ export function ChangeStudentPlacementDialog({
     setEnrollmentDate(date);
 
     setError(null);
-  }, [
-    open,
-    currentEnrollment,
-    setup,
-  ]);
+  }
 
-  useEffect(() => {
-    const valid =
-      availableClasses.some(
-        (classGroup) =>
-          classGroup.id ===
-          classGroupId
-      );
 
-    if (!valid) {
-      setClassGroupId(
-        availableClasses[0]?.id ?? ""
-      );
-    }
-  }, [
-    availableClasses,
-    classGroupId,
-  ]);
+  const classGroupId = availableClasses.some(x=>x.id===chosenClassId) ? chosenClassId : availableClasses[0]?.id ?? "";
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
@@ -191,7 +173,7 @@ export function ChangeStudentPlacementDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
     >
       <DialogTrigger
         render={
@@ -209,7 +191,7 @@ export function ChangeStudentPlacementDialog({
           </DialogTitle>
 
           <DialogDescription>
-            Update the student's level,
+            Update the student’s level,
             class or enrolment date for the
             current academic session.
           </DialogDescription>
@@ -283,6 +265,7 @@ export function ChangeStudentPlacementDialog({
               </label>
 
               <select
+                aria-label="Class"
                 value={classGroupId}
                 onChange={(event) =>
                   setClassGroupId(
@@ -311,6 +294,7 @@ export function ChangeStudentPlacementDialog({
               </label>
 
               <Input
+                aria-label="Effective placement date"
                 type="date"
                 value={enrollmentDate}
                 onChange={(event) =>
@@ -322,7 +306,9 @@ export function ChangeStudentPlacementDialog({
               />
 
               <p className="text-xs text-muted-foreground">
-                Enter the date the student joined the school.
+                {currentEnrollment && classGroupId !== currentEnrollment.classGroupId
+                  ? "Enter the date the new class placement takes effect. Previous placements are retained."
+                  : "Enter the date the student joined the school."}
               </p>
             </div>
 

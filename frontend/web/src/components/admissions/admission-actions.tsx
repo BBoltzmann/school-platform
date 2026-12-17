@@ -497,6 +497,7 @@ function ApproveAdmissionDialog({
               </label>
 
               <Input
+                aria-label="Admission Number"
                 placeholder="e.g. ARC2026902"
                 value={admissionNumber}
                 onChange={(event) =>
@@ -514,6 +515,7 @@ function ApproveAdmissionDialog({
               </label>
 
               <select
+                aria-label="Class"
                 value={classGroupId}
                 onChange={(event) =>
                   setClassGroupId(
@@ -553,6 +555,7 @@ function ApproveAdmissionDialog({
               </label>
 
               <Input
+                aria-label="Enrolment Date"
                 type="date"
                 min={
                   setup.currentSession
