@@ -705,7 +705,9 @@ test("concurrent billing, admissions conversion, historical transfer and invento
     const result=await reply.json();
     expect(result.approvedStudentId).toBeTruthy();
     convertedStudentId=result.approvedStudentId;
-    const student=await (await page.request.get(`/api/students/${result.approvedStudentId}`)).json();
+    const profile=await page.request.get(`/api/students/${result.approvedStudentId}`);
+    expect(profile.ok(),await profile.text()).toBeTruthy();
+    const student=await profile.json();
     expect(student.admissionNumber).toBe("SYN-RELEASE-001");
     expect(student.enrollments).toHaveLength(1);
     expect(student.enrollments[0].classGroupName).toBe("Finance JSS 1");

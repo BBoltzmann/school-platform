@@ -306,7 +306,9 @@ export function ChangeStudentPlacementDialog({
               />
 
               <p className="text-xs text-muted-foreground">
-                Enter the date the new class placement takes effect. Previous placements are retained.
+                {currentEnrollment && classGroupId !== currentEnrollment.classGroupId
+                  ? "Enter the date the new class placement takes effect. Previous placements are retained."
+                  : "Enter the date the student joined the school."}
               </p>
             </div>
 
