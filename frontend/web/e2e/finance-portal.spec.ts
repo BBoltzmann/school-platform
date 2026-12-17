@@ -522,7 +522,8 @@ test("student subject overrides are isolated, revision checked, and protected", 
   expect((await page.request.post(`/api/students/${fixture.students.ayo.id}/subject-offerings`, { data: change })).status()).toBe(404);
   expect((await page.request.post(path, { data: { ...change, subjectId: crypto.randomUUID() } })).status()).toBe(400);
   const writes = await Promise.all([page.request.post(path, { data: change }), page.request.post(path, { data: change })]);
-  expect(writes.map(response => response.status()).sort()).toEqual([200, 409]);
+  const statuses = writes.map(response => response.status()).sort();
+  expect(statuses, (await Promise.all(writes.map(response => response.text()))).join(" | ")).toEqual([200, 409]);
   const updated = await (await page.request.get(path)).json();
   expect(updated.history.filter((item: { subjectId: string }) => item.subjectId === subject.id)).toHaveLength(2);
   const anotherTerm = await (await page.request.get(`${path}?termId=${fixture.termTwoId}`)).json();

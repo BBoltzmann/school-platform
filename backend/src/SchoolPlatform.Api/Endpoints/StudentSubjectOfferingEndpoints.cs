@@ -63,7 +63,14 @@ public static class StudentSubjectOfferingEndpoints
             if (request.Selection is not ("Include" or "Exclude" or "Inherit") || reason is null or "" || reason.Length > 500)
                 return Results.BadRequest(new { error = "Choose an offering change and enter a reason of at most 500 characters." });
             var tid = tenant.TenantId;
-            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+            // A stable enrollment row serializes offering edits, including the first revision.
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT "Id" FROM student_enrollments
+                    WHERE "TenantId" = {tid} AND "Id" = {request.EnrollmentId} AND "StudentId" = {studentId}
+                    FOR UPDATE
+                    """, ct);
             var enrollment = await db.StudentEnrollments.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tid && x.Id == request.EnrollmentId &&
                 x.StudentId == studentId && x.Student.TenantId == tid && x.Student.IsActive && x.IsActive && x.IsCurrent, ct);
             if (enrollment is null) return Results.NotFound(new { error = "The active student enrollment was not found." });
