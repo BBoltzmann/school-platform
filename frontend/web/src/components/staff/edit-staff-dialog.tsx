@@ -561,7 +561,7 @@ export function EditStaffDialog({
                 Saving as Full-Time
                 removes any old
                 individual availability.
-                The school's normal
+                The school’s normal
                 timetable hours will
                 apply.
               </p>

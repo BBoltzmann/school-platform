@@ -209,7 +209,7 @@ export function ChangeStudentPlacementDialog({
           </DialogTitle>
 
           <DialogDescription>
-            Update the student's level,
+            Update the student’s level,
             class or enrolment date for the
             current academic session.
           </DialogDescription>

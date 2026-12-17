@@ -157,7 +157,7 @@ export function EditStudentDialog({
           </DialogTitle>
 
           <DialogDescription>
-            Update the student's personal,
+            Update the student’s personal,
             contact and status information.
           </DialogDescription>
         </DialogHeader>

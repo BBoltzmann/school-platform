@@ -327,7 +327,7 @@ export function StudentReportPreview({
             The final exam may be entered out of 100 and weighted to 60%.</p>
           <p className="mt-1">{report.subjectsAtFirstHalfWeight} of {report.totalSubjects} offered subjects currently have
             exactly {report.firstHalfWeight}% of assessment weight configured.</p>
-          {report.provisionalMidtermReady && <p className="mt-2">This student's first-half assessment marks are complete
+          {report.provisionalMidtermReady && <p className="mt-2">This student’s first-half assessment marks are complete
             under the default 20% checkpoint. You may print a midterm draft.</p>}
           {report.problems.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{report.problems.map(item => <li key={item}>{item}</li>)}</ul>}
           <p className="mt-2 text-xs">This checkpoint is provisional: individual assessments are not yet formally

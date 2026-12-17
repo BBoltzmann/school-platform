@@ -437,7 +437,7 @@ export function AdmissionDocumentsCard({
               </p>
 
               <p className="mt-1 text-xs text-muted-foreground">
-                Upload the applicant's
+                Upload the applicant’s
                 supporting documents
                 above.
               </p>

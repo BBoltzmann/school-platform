@@ -572,7 +572,7 @@ export function CreateStaffDialog() {
 
               <p className="mt-1 text-xs text-muted-foreground">
                 Full-Time staff will use
-                the school's standard
+                the school’s standard
                 working schedule when we
                 configure timetable hours.
               </p>
