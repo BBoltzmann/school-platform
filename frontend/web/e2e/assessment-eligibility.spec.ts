@@ -73,6 +73,18 @@ test("legacy marks require confirmed choices before entry, remain visible, and e
   expect(after.students).toHaveLength(1);
   const report = await get(`/api/assessments/readiness/report?academicTermId=${fixture.term}`);
   expect(report.groups.find((g: { groupId: string }) => g.groupId === group.id).unresolvedStudents).toBeGreaterThan(0);
+  // Grades are based only on the saved term key, never a hard-coded A–F scale.
+  const previewPath = `/api/students/${scoredPupil.studentId}/report-preview?academicTermId=${fixture.term}`;
+  const withoutKey = await get(previewPath);
+  expect(withoutKey.gradeBands).toBeNull();
+  expect(withoutKey.subjects.find((s: { subjectId:string }) => s.subjectId === fixture.subject).projectedGrade).toBeNull();
+  const scaleSave = await request.put(`${api}/api/reports/terms/${fixture.term}/grade-scale`, { headers, data: {
+    checkRevision:true, expectedRevision:withoutKey.gradeRevision,
+    bands:[{minimum:70,grade:'A1',description:'Fictional'},{minimum:0,grade:'F9',description:'Fictional'}],
+  } });
+  expect(scaleSave.status()).toBe(204);
+  const withKey = await get(previewPath);
+  expect(withKey.subjects.find((s: { subjectId:string }) => s.subjectId === fixture.subject).projectedGrade).toBe('F9');
   const exported = await page.request.get(`/api/assessments/gradebook/export?academicTermId=${fixture.term}&classGroupId=${class2}&subjectId=${fixture.subject}`);
   expect(exported.ok()).toBeTruthy();
   expect(exported.headers()['content-type']).toContain('spreadsheetml');

@@ -33,11 +33,13 @@ test("scores are recoverable, audited, and do not count after being voided", () 
   assert.match(choices, /reason/);
 });
 
-test("projected A-F grades and subject-specific class averages require complete checkpoint", () => {
+test("projected grades use saved bands and peer averages require complete checkpoints", () => {
   assert.match(api, /weight == checkpointWeight/);
   assert.match(api, /items\.All\(a => classScoresLookup\.ContainsKey/);
   assert.match(api, /AssessmentEligibility\.Eligible/);
-  for (const boundary of ["70m", "60m", "50m", "40m"]) assert.ok(api.includes(boundary));
+  assert.match(api, /ConfiguredGrade\(projected\)/);
+  assert.match(api, /gradeBands\?\.OrderByDescending/);
+  assert.doesNotMatch(api, /private static string Grade\(decimal percent\)/);
   assert.match(api, /classAverage\.HasValue/);
 });
 
@@ -48,7 +50,7 @@ test("draft report has parent-teacher alerts and print-only report area", () => 
   assert.match(ui, /classAverageCount/);
   assert.match(ui, /correctMark/);
   assert.match(ui, /saveChoice/);
-  assert.match(api, /contact the subject teacher/);
+  assert.match(api, /review progress with the subject teacher/);
 });
 
 test("migration is additive, snapshot records additions and rollback refuses destructive loss", () => {

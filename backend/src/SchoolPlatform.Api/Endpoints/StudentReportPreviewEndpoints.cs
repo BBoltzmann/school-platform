@@ -267,6 +267,9 @@ public static class StudentReportPreviewEndpoints
                 x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => new { x.Id, x.NewValuesJson }).FirstOrDefaultAsync(cancellationToken);
             var gradeBands = gradeRow?.NewValuesJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeRow.NewValuesJson);
+            string? ConfiguredGrade(decimal? percent) => percent.HasValue
+                ? gradeBands?.OrderByDescending(x => x.Minimum).FirstOrDefault(x => percent.Value >= x.Minimum)?.Grade
+                : null;
             var frozen = await SubjectOfferingHistory.GetSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
             var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
                 frozen?.Members is null;
@@ -423,15 +426,10 @@ public static class StudentReportPreviewEndpoints
                     }
                     decimal? classAverage = comparable.Count == 0 ? null :
                         Math.Round(comparable.Average(), 2, MidpointRounding.AwayFromZero);
-                    var grade = projected.HasValue ? Grade(projected.Value) : null;
-                    var advice = grade switch
-                    {
-                        "D" => "Parent/guardian: please contact the subject teacher to discuss an improvement plan.",
-                        "F" => "Parent/guardian: please arrange an urgent discussion with the subject teacher and an improvement plan.",
-                        "C" => "Further practice is recommended to improve this subject.",
-                        "A" or "B" => "Good progress at this provisional checkpoint.",
-                        _ => "Awaiting complete first-half assessment data."
-                    };
+                    var grade = ConfiguredGrade(projected);
+                    var advice = projected.HasValue
+                        ? "Provisional checkpoint; review progress with the subject teacher."
+                        : "Awaiting complete first-half assessment data.";
                     return new ReportSubjectResult(
                         subject.Id, subject.Name, recorded, missing, weight,
                         items.Sum(x => x.WeightedContribution ?? 0m),
@@ -587,7 +585,7 @@ public static class StudentReportPreviewEndpoints
                     subjectName = assessmentRows.First(a => a.Id == x.AcademicAssessmentId).SubjectName
                 }).ToArray(),
                 overallProjection,
-                overallProjectedGrade = overallProjection.HasValue ? Grade(overallProjection.Value) : null,
+                overallProjectedGrade = ConfiguredGrade(overallProjection),
                 classOverallAverage,
                 classOverallCount = fullyComparablePeers.Count,
                 overallDifferenceFromClass = overallProjection.HasValue && classOverallAverage.HasValue
@@ -616,9 +614,6 @@ public static class StudentReportPreviewEndpoints
     private sealed record CommentInput(string? Comment, ReportDetails? Details, string? PrincipalComment,
         bool? CheckRevision, Guid? ExpectedTeacherRevision, Guid? ExpectedDetailsRevision, Guid? ExpectedPrincipalRevision);
     private sealed record ReportDetails(int? SchoolOpened, int? Present, int? Absent, Dictionary<string, int>? Ratings);
-
-    private static string Grade(decimal percent) => percent >= 70m ? "A" :
-        percent >= 60m ? "B" : percent >= 50m ? "C" : percent >= 40m ? "D" : "F";
 
     private sealed record ReportSubject(Guid Id, string Name);
     private sealed record ReportAssessment(
