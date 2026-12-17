@@ -2,15 +2,16 @@ import { PDFDocument, StandardFonts, rgb, PageSizes } from "pdf-lib";
 
 export type Card = {
   studentName: string; admissionNumber: string; className: string; sessionName: string;
-  academicTermName: string; nextTermBegins?: string; classCount?: number; teacherComment?: string; principalComment?: string;
+  academicTermName: string; nextTermBegins?: string; termEnds?: string; classCount?: number; positionInClass?: number | null;
+  overallGrade?: string | null; teacherComment?: string; principalComment?: string;
   schoolOpened?: number; present?: number; absent?: number; ratings?: Record<string, number>;
   subjects: { subjectName: string; ca: number | null; exam: number | null; total: number | null;
     maximum: number | null; previous?: number | null; grade?: string | null }[];
   gradeScale?: { range: string; grade: string; description: string }[];
-  historicalMembershipUnconfirmed?: boolean;
+  historicalMembershipUnconfirmed?: boolean; resultsIncomplete?: boolean;
 };
 
-export async function renderReportCards(cards: Card[], identity: { schoolName?: string; locality?: string; address?: string; logoDataUrl?: string | null } = {}) {
+export async function renderReportCards(cards: Card[], identity: { schoolName?: string; locality?: string; address?: string | null; phone?: string | null; email?: string | null; logoDataUrl?: string | null } = {}) {
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.TimesRoman);
   const bold = await pdf.embedFont(StandardFonts.TimesRomanBold);
@@ -42,12 +43,13 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
       page.drawImage(logo, { x:left+10,y:H-14-scaled.height,...scaled });
     }
     text(identity.schoolName ?? "ANTIOCH ROYAL COLLEGE", left+74, 23, right-left-148, 20, bold, red, true);
-    text([identity.locality ?? "IKOTUN", identity.address].filter(Boolean).join(" · "), left+74, 48, right-left-148, 10, italic, dark, true);
+    text([identity.address, identity.locality].filter(Boolean).join(" · "), left+74, 46, right-left-148, 9, italic, dark, true);
+    text([identity.phone, identity.email].filter(Boolean).join(" · "), left+74, 59, right-left-148, 9, normal, dark, true);
     text("NATIONAL POLICY ON EDUCATION CONTINUOUS ASSESSMENT", left, 74, right-left, 13, bold, green, true);
     rule(96,89,W-96,green);
     const labels = [["NAME OF STUDENT",card.studentName,"TIMES PRESENT",card.present], ["ADMISSION NO.",card.admissionNumber,"TIMES ABSENT",card.absent],
       ["CLASS",card.className,"NEXT TERM BEGINS",card.nextTermBegins], ["TERM",card.academicTermName,"TIMES SCHOOL OPENED",card.schoolOpened],
-      ["SESSION",card.sessionName,"",""]];
+      ["SESSION",card.sessionName,"TERM ENDS",card.termEnds]];
     labels.forEach(([a,b,c,d], i) => {
       const y = 105+i*14, split = 337;
       box(left,y,split-left,14); box(split,y,right-split,14);
@@ -69,8 +71,8 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
     row(["MAXIMUM SCORE", "Assessment", "", "", "term", ""],y0+17,15,true);
     const count = card.subjects.length;
     const h = Math.min(17, 264 / Math.max(1, count));
-    const obtained = count && card.subjects.every(s=>s.total!=null) ? card.subjects.reduce((a,s)=>a+(s.total??0),0) : null;
-    const obtainable = count && card.subjects.every(s=>s.maximum!=null) ? card.subjects.reduce((a,s)=>a+(s.maximum??0),0) : null;
+    const obtained = !card.resultsIncomplete && count && card.subjects.every(s=>s.total!=null) ? card.subjects.reduce((a,s)=>a+(s.total??0),0) : null;
+    const obtainable = !card.resultsIncomplete && count && card.subjects.every(s=>s.maximum!=null) ? card.subjects.reduce((a,s)=>a+(s.maximum??0),0) : null;
     card.subjects.forEach((s,i) => row([s.subjectName,fmt(s.ca),fmt(s.exam),s.total == null ? "Incomplete" : `${fmt(s.total)} / ${fmt(s.maximum)}`,fmt(s.previous),s.grade],y0+32+i*h,h,false,i%2===0));
     let end = y0+32+count*h;
     if (!count) { row(["No confirmed subjects","—","—","—","—","—"],end,17); end+=17; }
@@ -85,13 +87,15 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
       text(`${g.range}  ${g.grade}  ${g.description}`,side+3,208+i*gh,right-side-6,Math.min(9,gh-2),bold);
     });
     if (!grades.length) text("Not configured",side,210,right-side,9,italic);
-    const summary = [["No. in class",card.classCount],["Subjects offered",card.historicalMembershipUnconfirmed ? null : count],
+    const summary = [["No. in class",card.classCount],
+      ["Position in class",card.positionInClass != null && card.classCount != null ? `${card.positionInClass} out of ${card.classCount}` : null],
+      ["Subjects offered",card.historicalMembershipUnconfirmed ? null : count],
       ["Percentage obtained",obtained!=null && obtainable ? `${fmt(100*obtained/obtainable)}%` : null],
-      ["Mark obtainable",fmt(obtainable)],["Mark obtained",fmt(obtained)]];
+      ["Mark obtainable",fmt(obtainable)],["Mark obtained",fmt(obtained)],["Overall grade",card.overallGrade]];
     summary.forEach(([label,value],i)=> {
       const y= Math.max(255,220+grades.length*gh)+i*17;
       box(side,y,right-side,17,i%2 ? stripe : blue);
-      text(label,side+4,y+3,right-side-41,9,bold); text(value,right-34,y+3,30,9,bold,dark,true);
+      text(label,side+4,y+3,right-side-58,9,bold); text(value,right-52,y+3,48,9,bold,dark,true);
     });
     const domain = (title:string, keys:string[], x:number, y:number, w:number) => {
       const rowHeight = Math.min(15, (657-y)/(keys.length+1));
@@ -104,7 +108,8 @@ export async function renderReportCards(cards: Card[], identity: { schoolName?: 
         }
       });
     };
-    const dy=Math.max(409,end+43);
+    const summaryBottom = Math.max(255,220+grades.length*gh) + summary.length*17;
+    const dy=Math.max(409,end+43,summaryBottom+5);
     domain("AFFECTIVE DOMAIN",["Punctuality","Neatness","Politeness","Honesty","Cooperation with others","Leadership","Helping others","Emotional stability","Health","Attitude to school work","Attentiveness","Perseverance","Speaking/writing","Relationship with teachers"],left,dy,305);
     domain("PSYCHOMOTOR DOMAIN",["Handling tools","Games","Sports","Drawing & painting","Musical skills","Verbal fluency"],right-214,dy+12,214);
     if (card.historicalMembershipUnconfirmed) text("Historical subject membership is unavailable for this period.",right-214,dy+77,214,9,italic);

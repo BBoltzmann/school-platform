@@ -410,6 +410,9 @@ app.MapGet(
                 .Select(x => new
                 {
                     x.Motto,
+                    x.Address,
+                    x.ContactPhone,
+                    x.ContactEmail,
                     x.LogoDataUrl,
                     x.IconDataUrl,
                     x.PrimaryColor,
@@ -429,6 +432,9 @@ app.MapGet(
                 tenantBranding = new
                 {
                     motto = tenantProfile?.Motto,
+                    address = tenantProfile?.Address,
+                    contactPhone = tenantProfile?.ContactPhone,
+                    contactEmail = tenantProfile?.ContactEmail,
                     logoDataUrl = tenantProfile?.LogoDataUrl,
                     iconDataUrl = tenantProfile?.IconDataUrl,
                     primaryColor = tenantProfile?.PrimaryColor ?? "#F5D900",

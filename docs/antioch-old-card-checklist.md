@@ -6,24 +6,24 @@ Status is for the current draft, not release approval. “Missing” means no co
 
 | Old field / label | Current source and entry | PDF / status |
 |---|---|---|
-| School name | Tenant session name/branding | Header; special-cases Antioch name. Verify against profile |
-| Full address, phone, email | Tenant profile needs tracing into session | Missing from PDF; confirm saved branding |
+| School name | Saved tenant name via authenticated tenant context | Header; confirm school profile is accurate |
+| Full address, phone, email | Saved tenant profile via authenticated tenant context; platform branding editor | Header when configured; confirm school profile is accurate |
 | Logo / crest | Tenant branding logo | Header when available |
 | Student name and admission number | Student record; student profile | Header |
 | Student photo / photo area | Photo area cropped; storage/workflow unconfirmed | Missing |
 | Class, session, term | Enrollment and selected term | Header |
 | Class population | Term roster (admin fetch); historical placement rules | “No. in class”; teacher individual fetch may omit it |
-| Position in class immediately below population, e.g. 3 out of 6 | No final ranking calculation | Missing; tie/incomplete policy and historical cohort need approval |
+| Position in class immediately below population, e.g. 3 out of 6 | No final ranking calculation | Label and blank placeholder below population; tie/incomplete policy and historical cohort need approval |
 | Class average; student average | No final class average / eligible cohort calculation | Student percentage exists; final class average missing |
 | Days school opened, times present, absent days (full / half), attendance score | Report-preview details: opened, present, absent; editor currently `students.update` | Opened/present/absent shown; separate full/half and attendance score missing |
-| Term closing date, next term begins | Academic term dates | Next term shown; closing date missing |
+| Term closing date, next term begins | Academic term dates configured by academic administrators | Both shown when configured |
 | Subject name | Selected term class offering, parallel choice and student revisions | Subject column; historical membership may be unconfirmed |
 | 1st Test (10), 2nd Test (10), 3rd Test (10), Attendance (10), Examination (60) | Configured assessment IDs, titles, type, maximum, weight and raw scores; assessment score sheet | PDF only has weighted CA subtotal and exam, not actual component columns. We must use actual configured names rather than assume this old breakdown |
 | Total (100), grade | Weighted marks and term grade key | Shown if complete; no exam is incomplete. Grade key and 70+ A1 not yet verified end-to-end |
 | Class Avg, Subject Position | Cohort calculations | Missing for final result; correct eligibility, ties and incomplete rules required |
 | Teachers Remark | No verified per-subject remark entry/storage | Missing |
 | Previous term | Previous term preview with matching student/term/subject IDs | Preserved as useful blue-card field |
-| Total score / marks obtained, marks obtainable, subjects offered, overall average, overall grade | Complete subject totals | Obtained, obtainable, count and percentage shown; overall grade missing |
+| Total score / marks obtained, marks obtainable, subjects offered, overall average, overall grade | Complete subject totals and configured term grade bands | Shown when complete and membership confirmed; final grade-scale save, school-approved bands and end-to-end verification remain outstanding |
 | Affective: punctuality, neatness, politeness, honesty, cooperation with others, leadership, helping others, emotional stability, health, attitude to school work, attentiveness, perseverance, speaking/writing | Report-preview rating details; editor currently `students.update` | All listed in PDF and editor; existing 1–3 model retained. Old card shows 5 and 4 but remaining scale/legend is cropped. Do not map existing 1–3 values to 1–5 without school confirmation |
 | Psychomotor: handling tools, games, sports, drawing & painting, musical skills | Same rating details | Listed in PDF and editor, same scale caveat |
 | Blue-card additional ratings: relationship with teachers, verbal fluency | Existing rating details | Retained in PDF/editor |

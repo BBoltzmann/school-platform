@@ -3,7 +3,8 @@ import type { Card } from "./report-card";
 type Assessment = { type: string; rawScore: number | null; maximumScore: number; weightPercentage: number };
 export type Preview = Omit<Card, "subjects"> & {
   studentId: string; classGroupId: string; academicTermId: string; previousTermId?: string;
-  historyUnconfirmed: boolean;
+  historyUnconfirmed: boolean; hasUnresolvedElectives?: boolean;
+  unmatchedRecordedSubjects?: unknown[];
   gradeBands?: { minimum: number; grade: string; description: string }[];
   subjects: { subjectId: string; subjectName: string; assessments: Assessment[] }[];
 };
@@ -31,13 +32,18 @@ export function toReportCard(report: Preview, previous?: Preview): Card {
     for (const s of previous.subjects)
       prior.set(s.subjectId, finalSubjectResult(s.assessments).total);
   const bands = [...(report.gradeBands ?? [])].sort((a,b)=>b.minimum-a.minimum);
+  const subjects = report.historyUnconfirmed ? [] : report.subjects.map(s=> {
+    const result = finalSubjectResult(s.assessments);
+    const grade = result.total == null ? null : bands.find(b=>result.total! >= b.minimum)?.grade;
+    return { subjectName:s.subjectName, ...result, ...(grade ? {grade} : {}), previous:prior.get(s.subjectId) };
+  });
+  const resultsIncomplete = report.historyUnconfirmed || Boolean(report.hasUnresolvedElectives) || Boolean(report.unmatchedRecordedSubjects?.length);
+  const percentage = !resultsIncomplete && subjects.length > 0 && subjects.every(s => s.total != null && s.maximum === 100)
+    ? displayScore(subjects.reduce((sum,s) => sum + s.total!, 0) / subjects.length) : null;
+  const overallGrade = percentage == null ? null : bands.find(b => percentage >= b.minimum)?.grade ?? null;
   return {
-    ...report, gradeScale: bands.map((band,i)=>({ grade:band.grade, description:band.description,
+    ...report, overallGrade, resultsIncomplete, gradeScale: bands.map((band,i)=>({ grade:band.grade, description:band.description,
       range:i===0 ? `${band.minimum}–100` : `${band.minimum}–<${bands[i-1].minimum}` })), historicalMembershipUnconfirmed: report.historyUnconfirmed,
-    subjects: report.historyUnconfirmed ? [] : report.subjects.map(s=> {
-      const result = finalSubjectResult(s.assessments);
-      const grade = result.total == null ? null : bands.find(b=>result.total! >= b.minimum)?.grade;
-      return { subjectName:s.subjectName, ...result, ...(grade ? {grade} : {}), previous:prior.get(s.subjectId) };
-    }),
+    subjects,
   };
 }

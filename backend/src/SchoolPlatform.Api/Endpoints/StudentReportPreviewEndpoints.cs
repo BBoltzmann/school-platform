@@ -495,6 +495,7 @@ public static class StudentReportPreviewEndpoints
                 enrollment.IsActive,
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
+                termEnds = chosen.EndDate,
                 teacherComment,
                 principalComment,
                 canEditPrincipalComment,

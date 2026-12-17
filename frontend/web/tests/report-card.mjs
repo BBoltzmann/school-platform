@@ -93,3 +93,28 @@ test('PDF contains independent teacher and principal comments in that order', as
   assert.ok(text.includes('Principal observation beta'));
   assert.ok(text.indexOf('Teacher observation alpha') < text.indexOf('Principal observation beta'));
 });
+
+test('overall grade follows the configured scale only for complete, confirmed results',()=>{
+  const gradeBands = [{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}];
+  const report = {...record, gradeBands, subjects:[subject('a','Mathematics')]};
+  assert.equal(toReportCard(report).overallGrade, 'A1');
+  assert.equal(toReportCard({...report,hasUnresolvedElectives:true}).overallGrade, null);
+  assert.equal(toReportCard({...report,unmatchedRecordedSubjects:[{}]}).overallGrade, null);
+  report.subjects[0].assessments[1].rawScore = null;
+  assert.equal(toReportCard(report).overallGrade, null);
+});
+
+test('PDF uses supplied school contacts and places position below class count', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const bytes = await renderReportCards([{...toReportCard(regular), classCount:6, positionInClass:3, termEnds:'2026-12-18'}],
+    {schoolName:'Fictional School',address:'1 Fictional Road',phone:'000-000',email:'office@example.test'});
+  const raw = Buffer.from(bytes).toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
+    try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
+  }).join('\n');
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1')).join('\n');
+  for (const value of ['Fictional School', '1 Fictional Road', '000-000', 'office@example.test', '2026-12-18', '3 out of 6'])
+    assert.ok(text.includes(value), value);
+  assert.ok(text.indexOf('No. in class') < text.indexOf('Position in class'));
+  assert.ok(text.indexOf('Position in class') < text.indexOf('Subjects offered'));
+});
