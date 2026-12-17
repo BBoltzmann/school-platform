@@ -659,3 +659,21 @@ test("concurrent payment and bill confirmation leave one receipt and consistent 
   expect(after.totalCharges).toBe(before.totalCharges);
   expect(after.outstandingBalance).toBeCloseTo(Math.max(0,before.outstandingBalance-5),2);
 });
+
+test("profile billing controls fit desktop tablet and mobile viewports", async ({page})=>{
+  await signIn(page,fixture.adminEmail,fixture.password,"admin");
+  await page.goto(`/app/${slug}/students/${fixture.students.ada.id}`);
+  const widget=page.getByRole("region",{name:"Billing withdrawal and reinstatement"});
+  await widget.getByRole("button",{name:"Load billing eligibility history"}).click();
+  for(const width of [1440,768,390]) {
+    await page.setViewportSize({width,height:900});
+    const date=widget.getByLabel("Effective date");
+    await expect(date).toBeVisible();
+    await date.fill("2026-06-01");
+    await expect(date).toHaveValue("2026-06-01");
+    const box=await widget.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);
+  }
+});

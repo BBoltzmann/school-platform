@@ -41,18 +41,16 @@ export function FeesOverviewWorkspace({
   const [academicTermId, setAcademicTermId] = useState(
     initialSession?.currentTermId ?? setup.terms[0]?.id ?? ""
   );
-  const [overview, setOverview] = useState<FeesOverview | null>(null);
+  const [loadedOverview, setOverview] = useState<FeesOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const overview = academicTermId && academicSessionId ? loadedOverview : null;
   const selectedSession = sessions.find(session => session.id === academicSessionId);
   const sessionTerms = selectedSession?.terms ?? [];
 
   useEffect(() => {
-    if (!academicTermId || !academicSessionId) {
-      setOverview(null);
-      return;
-    }
+    if (!academicTermId || !academicSessionId) return;
 
     let cancelled = false;
     async function load() {

@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -64,12 +63,12 @@ export function CreateStudentDialog({
   const [phone, setPhone] =
     useState("");
 
-  const [academicLevelId, setAcademicLevelId] =
+  const [chosenLevelId, setAcademicLevelId] =
     useState(
       setup.levels[0]?.id ?? ""
     );
 
-  const [classGroupId, setClassGroupId] =
+  const [chosenClassId, setClassGroupId] =
     useState("");
 
   const [loading, setLoading] =
@@ -77,6 +76,8 @@ export function CreateStudentDialog({
 
   const [error, setError] =
     useState<string | null>(null);
+
+  const academicLevelId = setup.levels.some(x=>x.id===chosenLevelId) ? chosenLevelId : setup.levels[0]?.id ?? "";
 
   const availableClasses =
     useMemo(
@@ -92,37 +93,9 @@ export function CreateStudentDialog({
       ]
     );
 
-  useEffect(() => {
-    if (
-      setup.levels.length > 0 &&
-      !academicLevelId
-    ) {
-      setAcademicLevelId(
-        setup.levels[0].id
-      );
-    }
-  }, [
-    setup.levels,
-    academicLevelId,
-  ]);
 
-  useEffect(() => {
-    const classStillValid =
-      availableClasses.some(
-        (classGroup) =>
-          classGroup.id ===
-          classGroupId
-      );
 
-    if (!classStillValid) {
-      setClassGroupId(
-        availableClasses[0]?.id ?? ""
-      );
-    }
-  }, [
-    availableClasses,
-    classGroupId,
-  ]);
+  const classGroupId = availableClasses.some(x=>x.id===chosenClassId) ? chosenClassId : availableClasses[0]?.id ?? "";
 
   function resetForm() {
     setAdmissionNumber("");

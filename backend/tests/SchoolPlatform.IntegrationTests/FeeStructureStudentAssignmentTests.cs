@@ -619,7 +619,12 @@ public sealed class FeeStructureStudentAssignmentTests
         Assert.Equal(1, await database.AuditLogs.CountAsync(x => x.EntityId == first.Id && x.Action == "finance.payment.recorded"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecordPaymentAsync(student.Id, paymentRequest with { Amount = 6000m }));
         var allocation = await database.FeePaymentAllocations.SingleAsync(x => x.FeePaymentId == first.Id && x.StudentFeeChargeId == charge.Id);
-        await service.VoidPaymentAsync(student.Id, first.Id, new("Entered in error"));
+        var auditor = Guid.NewGuid();
+        await service.VoidPaymentAsync(student.Id, first.Id, new("Entered in error"), actorId: auditor);
+        var voidAudit = await database.AuditLogs.AsNoTracking().SingleAsync(x=>x.EntityId == first.Id && x.Action == "finance.payment.voided");
+        Assert.Equal(auditor, voidAudit.UserId);
+        Assert.Contains("Entered in error", voidAudit.NewValuesJson!);
+        Assert.False(System.Text.Json.JsonDocument.Parse(voidAudit.OldValuesJson!).RootElement.GetProperty("IsReversed").GetBoolean());
         var afterVoid = await database.StudentFeeCharges.SingleAsync(x => x.Id == charge.Id);
         Assert.Equal(0m, afterVoid.AmountPaid);
         Assert.True(await database.FeePayments.Where(x => x.Id == first.Id).Select(x => x.IsReversed).SingleAsync());

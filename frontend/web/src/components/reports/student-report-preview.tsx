@@ -114,17 +114,15 @@ export function StudentReportPreview({
   const [saving, setSaving] = useState(false);
   const [choices, setChoices] = useState<Record<string, string>>({});
 
-  const load = useCallback(async (selectedTerm: string, signal: AbortSignal) => {
-    setLoading(true);
-    setError(null);
-    try {
+  const load = useCallback((selectedTerm: string, signal: AbortSignal) => {
       const query = selectedTerm ? `?academicTermId=${encodeURIComponent(selectedTerm)}` : "";
-      const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview${query}`, {
+      return fetch(`/api/students/${encodeURIComponent(id)}/report-preview${query}`, {
         cache: "no-store", signal,
-      });
+      }).then(async response => {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? `Unable to load report (${response.status}).`);
       if (!signal.aborted) {
+        setError(null);
         setReport(result as Report);
         const r = result as Report;
         setComment(r.teacherComment ?? "");
@@ -136,14 +134,14 @@ export function StudentReportPreview({
           selections[group.groupId] = group.selectedSubjectId ?? "";
         setChoices(selections);
       }
-    } catch (cause) {
+    }).catch(cause => {
       if (!signal.aborted) {
         setReport(null);
         setError(cause instanceof Error ? cause.message : "Unable to load report.");
       }
-    } finally {
+    }).finally(() => {
       if (!signal.aborted) setLoading(false);
-    }
+    });
   }, [id]);
 
   useEffect(() => {
@@ -236,6 +234,8 @@ export function StudentReportPreview({
         <div className="flex flex-wrap items-center gap-2 print:hidden">
           <Button variant="outline" onClick={() => {
             const controller = new AbortController();
+            setLoading(true);
+            setError(null);
             void load(termId, controller.signal);
           }} disabled={loading}><RefreshCcw className="mr-2 h-4 w-4" />Refresh</Button>
           <Button onClick={() => window.print()} disabled={!report || loading}>
@@ -297,7 +297,7 @@ export function StudentReportPreview({
             <div className="print:hidden">
               <label className="block text-xs font-medium" htmlFor="report-term">Academic term</label>
               <select id="report-term" className="mt-1 rounded-md border bg-background p-2 text-sm"
-                value={report.academicTermId} onChange={event => setTermId(event.target.value)}>
+                value={report.academicTermId} onChange={event => { setLoading(true); setError(null); setTermId(event.target.value); }}>
                 {report.terms.map(term => <option key={term.id} value={term.id}>{term.name}</option>)}
               </select>
             </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LoaderCircle, Plus } from "lucide-react";
 
@@ -33,11 +33,11 @@ export function CreateClassDialog({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
 
-  const [campusId, setCampusId] =
+  const [chosenCampusId, setCampusId] =
     useState(campuses[0]?.id ?? "");
 
   const [
-    academicLevelId,
+    chosenLevelId,
     setAcademicLevelId,
   ] = useState(levels[0]?.id ?? "");
 
@@ -47,23 +47,9 @@ export function CreateClassDialog({
   const [error, setError] =
     useState<string | null>(null);
 
-  useEffect(() => {
-    if (!campusId && campuses.length > 0) {
-      setCampusId(campuses[0].id);
-    }
 
-    if (
-      !academicLevelId &&
-      levels.length > 0
-    ) {
-      setAcademicLevelId(levels[0].id);
-    }
-  }, [
-    campuses,
-    levels,
-    campusId,
-    academicLevelId,
-  ]);
+  const campusId = campuses.some(x=>x.id===chosenCampusId) ? chosenCampusId : campuses[0]?.id ?? "";
+  const academicLevelId = levels.some(x=>x.id===chosenLevelId) ? chosenLevelId : levels[0]?.id ?? "";
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>

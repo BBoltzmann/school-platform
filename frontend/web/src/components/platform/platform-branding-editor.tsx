@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { ChangeEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,7 @@ type Branding = { websiteUrl?: string; contactEmail?: string; contactPhone?: str
 const colors = [["primaryColor", "Primary colour"], ["secondaryColor", "Secondary colour"], ["accentColor", "Accent colour"]] as const;
 
 function readImage(event: ChangeEvent<HTMLInputElement>, setValue: (value: string) => void) { const file = event.target.files?.[0]; if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 1_500_000) return; const reader = new FileReader(); reader.onload = () => setValue(String(reader.result)); reader.readAsDataURL(file); }
-function BrandUploadCard({ title, preview, onChange }: { title: string; preview?: string; onChange: (event: ChangeEvent<HTMLInputElement>) => void }) { return <label className="group flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-muted-foreground/25 bg-muted/20 p-4 text-center transition hover:border-primary/60 hover:bg-primary/5 focus-within:ring-2 focus-within:ring-primary"><input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={onChange} />{preview ? <img src={preview} alt={`${title} preview`} className="mb-2 h-16 w-16 rounded object-contain" /> : <span className="mb-2 text-2xl text-muted-foreground" aria-hidden="true">＋</span>}<span className="text-sm font-medium">{preview ? `Replace ${title.toLowerCase()}` : `Upload ${title.toLowerCase()}`}</span><span className="mt-1 text-xs text-muted-foreground">Click to choose · PNG, JPG or WEBP up to 1.5 MB</span></label>; }
+function BrandUploadCard({ title, preview, onChange }: { title: string; preview?: string; onChange: (event: ChangeEvent<HTMLInputElement>) => void }) { return <label className="group flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-muted-foreground/25 bg-muted/20 p-4 text-center transition hover:border-primary/60 hover:bg-primary/5 focus-within:ring-2 focus-within:ring-primary"><input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={onChange} />{preview ? <Image unoptimized width={64} height={64} src={preview} alt={`${title} preview`} className="mb-2 h-16 w-16 rounded object-contain" /> : <span className="mb-2 text-2xl text-muted-foreground" aria-hidden="true">＋</span>}<span className="text-sm font-medium">{preview ? `Replace ${title.toLowerCase()}` : `Upload ${title.toLowerCase()}`}</span><span className="mt-1 text-xs text-muted-foreground">Click to choose · PNG, JPG or WEBP up to 1.5 MB</span></label>; }
 
 export function PlatformBrandingEditor({ tenantId }: { tenantId: string }) {
   const [profile, setProfile] = useState<Branding | null>(null); const [open, setOpen] = useState(false); const [message, setMessage] = useState(""); const [error, setError] = useState("");

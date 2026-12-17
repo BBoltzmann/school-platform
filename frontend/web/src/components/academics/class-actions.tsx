@@ -2,7 +2,6 @@
 
 import {
   FormEvent,
-  useEffect,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -75,8 +74,9 @@ export function ClassActions({
   const [error, setError] =
     useState<string | null>(null);
 
-  useEffect(() => {
-    if (!editOpen) {
+  function handleOpenChange(next: boolean) {
+    setEditOpen(next);
+    if (!next) {
       return;
     }
 
@@ -86,12 +86,7 @@ export function ClassActions({
       classGroup.academicLevelId
     );
     setError(null);
-  }, [
-    editOpen,
-    classGroup.name,
-    classGroup.campusId,
-    classGroup.academicLevelId,
-  ]);
+  }
 
   async function updateClass(
     event: FormEvent<HTMLFormElement>
@@ -225,7 +220,7 @@ export function ClassActions({
 
       <Dialog
         open={editOpen}
-        onOpenChange={setEditOpen}
+        onOpenChange={handleOpenChange}
       >
         <DialogContent>
           <DialogHeader>
