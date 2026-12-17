@@ -1500,6 +1500,10 @@ function GradebookPanel({
       {!gradebook.students.length && (
         <p role="status" className="p-5">No eligible students. Check active class enrolments and individual parallel-subject selections.</p>
       )}
+      <p className="px-5 pt-3 text-xs text-muted-foreground">Subtotals are provisional weighted sums, not published final results. Missing marks are not zero.</p>
+      {gradebook.assessments.length > 0 && !gradebook.assessments.some(a => a.type?.trim().toLowerCase() === "exam") && (
+        <p role="status" className="px-5 pt-3 text-sm text-amber-700">No active Exam component is configured. Review this subject’s assessment types before treating any total as complete.</p>
+      )}
       <p className="px-5 pt-3 text-xs text-muted-foreground md:hidden">Review each student’s scores below without horizontal scrolling.</p>
       {/* On phones the entire gradebook must be readable without sideways scrolling. */}
       <div className="divide-y md:hidden" aria-label="Subject gradebook by student">
@@ -1518,7 +1522,7 @@ function GradebookPanel({
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="text-xl font-bold tabular-nums">{formatNumber(student.totalWeightedScore)}</p>
-                  <p className="text-[11px] text-muted-foreground">Current weighted total</p>
+                  <p className="text-[11px] text-muted-foreground">Weighted subtotal · draft</p>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
@@ -1588,7 +1592,7 @@ function GradebookPanel({
               )}
 
               <th className="px-4 py-3 text-center font-semibold">
-                Total
+                Weighted subtotal (draft)
               </th>
             </tr>
           </thead>

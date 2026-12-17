@@ -42,8 +42,8 @@ test("Excel export produces an XLSX ZIP containing numeric scores and explicit i
     classGroupName: "JS 1 A", subjectName: "Mathematics",
     configuredWeightTotal: 100,
     assessments: [
-      { assessmentId: "a", title: "Assignment", maximumScore: 20, weightPercentage: 40 },
-      { assessmentId: "b", title: "Exam", maximumScore: 100, weightPercentage: 60 },
+      { assessmentId: "a", type: "Test", title: "Assignment", maximumScore: 20, weightPercentage: 40 },
+      { assessmentId: "b", type: "Exam", title: "Exam", maximumScore: 100, weightPercentage: 60 },
     ],
     students: [
       { admissionNumber: "0001", studentName: "Alice", totalWeightedScore: 82, scores: [{ assessmentId: "a", rawScore: 20, weightedContribution: 40 }, { assessmentId: "b", rawScore: 70, weightedContribution: 42 }] },
@@ -120,4 +120,32 @@ test("successful response is private XLSX attachment", async () => {
   assert.match(response.headers.get("content-disposition"), /attachment/);
   assert.match(response.headers.get("cache-control"), /no-store/);
   assert.equal(Buffer.from(await response.arrayBuffer()).readUInt32LE(0), 0x04034b50);
+});
+
+test("CA-only 100% subject is never marked ready even with every score entered", () => {
+  const build = loadBuilder();
+  const workbook = build({
+    academicTermId: "fictional", classGroupName: "Fictional class", subjectName: "Digital Technology", configuredWeightTotal: 100,
+    assessments: [{ assessmentId: "a", type: "Other", title: "Exam-looking title", maximumScore: 100, weightPercentage: 100 }],
+    students: [{ admissionNumber: "F01", studentName: "Fictional pupil", totalWeightedScore: 54,
+      scores: [{ assessmentId: "a", rawScore: 54, weightedContribution: 54 }] }],
+  });
+  const sheet = zipEntries(workbook).get("xl/worksheets/sheet1.xml");
+  assert.match(sheet, /No active Exam component is configured/);
+  assert.match(sheet, /Incomplete — do not publish/);
+  assert.match(sheet, /<v>54<\/v>/);
+  assert.doesNotMatch(sheet, /All scores entered/);
+});
+
+test("an out-of-range historical score is preserved but cannot be marked ready", () => {
+  const workbook = loadBuilder()({
+    academicTermId: "fictional", classGroupName: "Fictional class", subjectName: "Science", configuredWeightTotal: 100,
+    assessments: [{ assessmentId: "exam", type: "Exam", title: "Exam", maximumScore: 100, weightPercentage: 100 }],
+    students: [{ admissionNumber: "F02", studentName: "Fictional pupil", totalWeightedScore: 110,
+      scores: [{ assessmentId: "exam", rawScore: 110, weightedContribution: 110 }] }],
+  });
+  const sheet = zipEntries(workbook).get("xl/worksheets/sheet1.xml");
+  assert.match(sheet, /<v>110<\/v>/);
+  assert.match(sheet, /Incomplete — do not publish/);
+  assert.doesNotMatch(sheet, /All scores entered/);
 });
