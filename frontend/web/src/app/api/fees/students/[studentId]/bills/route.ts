@@ -18,7 +18,7 @@ export async function GET(request:Request, context:Context) {
   const billId=q.get("billId"), term=q.get("academicTermId");
   if (!idPattern.test(studentId) || !idPattern.test(billId ?? term ?? "")) return Response.json({error:"Select a bill or academic term."},{status:400,headers});
   const path=`/api/fees/students/${studentId}/bills`;
-  const reply=await authenticatedBackendFetch(billId ? `${path}/${billId}` : `${path}/preview?academicTermId=${term}`);
+  const reply=await authenticatedBackendFetch(billId ? `${path}/${billId}` : `${path}/${q.has("history") ? "history" : "preview"}?academicTermId=${term}`);
   if (!reply?.ok || !billId) return relay(reply);
   const session=await getSessionContext();
   if (!session) return relay(null);

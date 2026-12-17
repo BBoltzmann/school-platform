@@ -45,6 +45,20 @@ public static class StudentBillEndpoints
             await tx.CommitAsync(ct);
             return Results.Ok(new { billId = row.Id, reference = Reference(row.Id) });
         });
+        routes.MapGet("/history", async (Guid studentId, Guid academicTermId, SchoolPlatformDbContext db,
+            ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+        {
+            if (!user.HasPermission("finance.read")) return Results.Forbid();
+            var tid = tenant.TenantId;
+            if (!await db.Students.AnyAsync(x => x.Id == studentId && x.TenantId == tid, ct) ||
+                !await db.AcademicTerms.AnyAsync(x => x.Id == academicTermId && x.TenantId == tid, ct)) return Results.NotFound();
+            var rows = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tid && x.EntityId == studentId && x.Action == Issued)
+                .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+                .Select(x => new { x.Id, x.CreatedAtUtc, x.NewValuesJson }).ToListAsync(ct);
+            return Results.Ok(rows.Select(x => new { x.Id, x.CreatedAtUtc, Bill = JsonSerializer.Deserialize<BillSnapshot>(x.NewValuesJson!)! })
+                .Where(x => x.Bill.AcademicTermId == academicTermId)
+                .Select(x => new { billId = x.Id, reference = Reference(x.Id), issuedAt = x.CreatedAtUtc, x.Bill.OutstandingBalance }));
+        });
         routes.MapGet("/{billId:guid}", async (Guid studentId, Guid billId, SchoolPlatformDbContext db,
             ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
         {

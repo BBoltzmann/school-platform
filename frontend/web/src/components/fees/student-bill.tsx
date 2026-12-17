@@ -6,6 +6,7 @@ const money = new Intl.NumberFormat("en-NG",{style:"currency",currency:"NGN"});
 export function StudentBill({studentId,termId,canIssue}:{studentId:string;termId:string;canIssue:boolean}) {
   const [preview,setPreview]=useState<Preview|null>(null);
   const [issued,setIssued]=useState<{billId:string;reference:string}|null>(null);
+  const [history,setHistory]=useState<{billId:string;reference:string;issuedAt:string;outstandingBalance:number}[]|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const path=`/api/fees/students/${encodeURIComponent(studentId)}/bills`;
@@ -20,9 +21,25 @@ export function StudentBill({studentId,termId,canIssue}:{studentId:string;termId
     } catch(e) {setError(e instanceof Error ? e.message : "Unable to load the student bill.");}
     finally {setBusy(false);}
   }
+  async function loadHistory() {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`${path}?academicTermId=${encodeURIComponent(termId)}&history`);
+      if (!response.ok) throw new Error("Unable to load issued bills.");
+      setHistory(await response.json());
+    } catch(e) {setError(e instanceof Error ? e.message : "Unable to load issued bills.");}
+    finally {setBusy(false);}
+  }
   return <section className="space-y-2 rounded-xl border p-4" aria-label="Student bill">
     <h2 className="font-semibold">Student bill</h2>
     <button type="button" className="underline" disabled={busy} onClick={()=>void run(false)}>Preview bill</button>
+    <button type="button" className="ml-4 underline" disabled={busy} onClick={()=>void loadHistory()}>View issued bills</button>
+    {history && <ul className="space-y-1 text-sm">{history.length===0 && <li>No bills issued for this term.</li>}
+      {history.map(entry=><li className="break-words" key={entry.billId}>
+        <a className="underline" href={`${path}?billId=${entry.billId}`} target="_blank" rel="noopener noreferrer">{entry.reference}</a>
+        {` · ${entry.issuedAt.slice(0,10)} · ${money.format(entry.outstandingBalance)}`}
+      </li>)}
+    </ul>}
     {error && <p role="alert">{error}</p>}
     {preview && <div className="space-y-2 text-sm">
       <p>{preview.bill.studentName} · {preview.bill.termName}</p>
