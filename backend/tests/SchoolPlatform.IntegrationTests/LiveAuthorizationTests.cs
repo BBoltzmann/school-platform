@@ -12,6 +12,59 @@ namespace SchoolPlatform.IntegrationTests;
 public sealed class LiveAuthorizationTests
 {
     [PostgresTimetableFact]
+    public async Task ProtectedModuleRoutesDenyAnonymousRevokedAndDisabledAccounts()
+    {
+        using var factory = new AuthenticationFactory();
+        using var client = await factory.InitializeAsync();
+        var id = Guid.NewGuid();
+        (HttpMethod method, string path, object? body)[] cases =
+        [
+            (HttpMethod.Get, $"/api/students/{id}", null),
+            (HttpMethod.Get, $"/api/students/{id}/guardians", null),
+            (HttpMethod.Get, $"/api/admissions/{id}", null),
+            (HttpMethod.Get, $"/api/assessments/{id}/scores", null),
+            (HttpMethod.Delete, $"/api/assessments/{id}", null),
+            (HttpMethod.Get, $"/api/staff/{id}", null),
+            (HttpMethod.Get, $"/api/fees/students/{id}/account?academicTermId={id}", null),
+            (HttpMethod.Delete, $"/api/fees/students/{id}/charges/{id}", null),
+            (HttpMethod.Post, $"/api/fees/students/{id}/bills", new { academicTermId = id, revision = "synthetic" }),
+            (HttpMethod.Get, "/api/inventory/setup", null),
+            (HttpMethod.Post, "/api/inventory/categories", new { name = "Synthetic category" }),
+            (HttpMethod.Get, "/api/academics/setup", null),
+            (HttpMethod.Post, "/api/academics/campuses", new { name = "Synthetic campus" }),
+            (HttpMethod.Get, $"/api/timetable/generated/{id}", null),
+            (HttpMethod.Delete, $"/api/teaching-assignments/{id}", null),
+            (HttpMethod.Get, "/api/platform-admin/schools", null),
+        ];
+        async Task Verify(HttpStatusCode expected)
+        {
+            foreach (var (method, path, body) in cases)
+            {
+                using var request = new HttpRequestMessage(method, path);
+                if (body is not null) request.Content = JsonContent.Create(body);
+                using var response = await client.SendAsync(request);
+                Assert.True(response.StatusCode == expected, $"{method} {path}: expected {expected}, got {response.StatusCode}");
+            }
+        }
+        await Verify(HttpStatusCode.Unauthorized);
+        using var loginResponse = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(
+            AuthenticationFactory.AdminEmail, AuthenticationFactory.OldPassword, "antioch-college"));
+        loginResponse.EnsureSuccessStatusCode();
+        var login = await loginResponse.Content.ReadFromJsonAsync<LoginResult>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login!.AccessToken);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SchoolPlatformDbContext>();
+        var role = await db.Roles.SingleAsync(x => x.Name == "Administrator");
+        db.Entry(role).Property(x => x.IsActive).CurrentValue = false;
+        await db.SaveChangesAsync();
+        await Verify(HttpStatusCode.Forbidden);
+        var user = await db.Users.SingleAsync(x => x.Email == AuthenticationFactory.AdminEmail);
+        user.Deactivate();
+        await db.SaveChangesAsync();
+        await Verify(HttpStatusCode.Unauthorized);
+    }
+
+    [PostgresTimetableFact]
     public async Task ExistingBearerLosesPermissionsAfterRoleDisableAndSessionAfterMembershipDisable()
     {
         using var factory = new AuthenticationFactory();

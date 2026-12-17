@@ -1,5 +1,6 @@
 "use client";
 
+import { StudentBill } from "./student-bill";
 import {
   useEffect,
   useState,
@@ -506,6 +507,7 @@ export function StudentAccountsWorkspace({
         </div>
       )}
 
+      {account && <StudentBill key={`${studentId}:${academicTermId}`} studentId={studentId} termId={academicTermId} canIssue={canConfigure} />}
       {account && (
         <>
           <div className="grid gap-4 sm:grid-cols-4">

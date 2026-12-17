@@ -579,3 +579,27 @@ test("report cards persist scoped comments and serve individual and class A4 PDF
   expect((await teacherPage.request.put(preview, { data: { comment:"Unauthorized edit" } })).status()).toBe(403);
   await teacher.close();
 });
+
+test("student bill confirms one durable reference under concurrent requests and downloads a PDF", async ({page})=>{
+  await signIn(page,fixture.adminEmail,fixture.password,"admin");
+  const id=fixture.students.ada.id, term=fixture.termId;
+  const url=`/api/fees/students/${id}/bills`;
+  const preview=await page.request.get(`${url}?academicTermId=${term}`);
+  expect(preview.ok(),await preview.text()).toBeTruthy();
+  const {revision,bill}=await preview.json();
+  expect(bill.studentName).toBe(fixture.students.ada.name);
+  expect(bill.totalCharges).toBeGreaterThan(0);
+  expect((await page.request.post(url,{data:{academicTermId:term,revision:"stale"}})).status()).toBe(409);
+  const [a,b]=await Promise.all([1,2].map(()=>page.request.post(url,{data:{academicTermId:term,revision}})));
+  expect(a.ok(),await a.text()).toBeTruthy();
+  expect(b.ok(),await b.text()).toBeTruthy();
+  const confirmed=await a.json();
+  expect(await b.json()).toEqual(confirmed);
+  expect(confirmed.reference).toMatch(/^BILL-[A-F0-9]{32}$/);
+  const reply=await page.request.get(`${url}?billId=${confirmed.billId}&download`);
+  expect(reply.ok()).toBeTruthy();
+  expect(reply.headers()["content-disposition"]).toContain("attachment");
+  const {PDFDocument}=await import("pdf-lib");
+  expect((await PDFDocument.load(await reply.body())).getPageCount()).toBeGreaterThan(0);
+  expect((await page.request.get(`/api/fees/students/${fixture.students.ayo.id}/bills?billId=${confirmed.billId}`)).status()).toBe(404);
+});
