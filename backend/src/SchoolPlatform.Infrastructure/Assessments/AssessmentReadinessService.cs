@@ -1,3 +1,4 @@
+using SchoolPlatform.Infrastructure.Academics;
 using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -132,6 +133,8 @@ public sealed class AssessmentReadinessService(SchoolPlatformDbContext db, ITena
             var group = await db.ParallelSubjectGroups.SingleOrDefaultAsync(g => g.TenantId == tid && g.Id == review.GroupId &&
                 g.ClassGroupId == review.ClassGroupId && g.AcademicSessionId == review.AcademicSessionId && (g.IsActive || g.IsDraft), ct)
                 ?? throw new InvalidOperationException("Parallel group was not found in this class and session.");
+            await SubjectOfferingHistory.CaptureClosedTermsAsync(db, tid, review.ClassGroupId, review.AcademicSessionId,
+                DateOnly.FromDateTime(DateTime.UtcNow), ct);
             var snapshot = (await GroupsAsync(review.AcademicTermId, review.ClassGroupId, ct)).Single(g => g.GroupId == group.Id);
             if (review.Choices.Select(c => c.StudentId).Distinct().Count() != review.Choices.Count)
                 throw new InvalidOperationException("Each student must have only one choice per group.");

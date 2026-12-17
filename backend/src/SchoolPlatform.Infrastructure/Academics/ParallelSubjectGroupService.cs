@@ -47,6 +47,8 @@ public sealed class ParallelSubjectGroupService(
         var group = await database.ParallelSubjectGroups.Include(x => x.Members).SingleOrDefaultAsync(x => x.Id == groupId && x.TenantId == tenantId && x.ClassGroupId == classGroupId && (x.IsActive || x.IsDraft), cancellationToken) ?? throw new InvalidOperationException("Parallel subject group was not found.");
         if (group.AcademicSessionId != request.AcademicSessionId) throw new InvalidOperationException("The academic session cannot be changed for this group.");
         var classSubjects = await ValidateMembersAsync(classGroupId, request, groupId, cancellationToken);
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(database, tenantId, classGroupId, request.AcademicSessionId,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         var oldSubjectIds = await database.ParallelSubjectGroupMembers.Where(m => m.ParallelSubjectGroupId == group.Id && m.TenantId == tenantId)
             .Select(m => m.ClassSubject.SubjectId).ToListAsync(cancellationToken);
         if (!oldSubjectIds.Order().SequenceEqual(classSubjects.Select(cs => cs.SubjectId).Order()))
@@ -68,6 +70,8 @@ public sealed class ParallelSubjectGroupService(
         {
             throw new InvalidOperationException("This parallel group is used by a generated timetable. Reset the generated timetable before removing the group.");
         }
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(database, tenantContext.TenantId, classGroupId, group.AcademicSessionId,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         database.ParallelSubjectGroupMembers.RemoveRange(group.Members);
         group.Deactivate();
         await database.SaveChangesAsync(cancellationToken);
@@ -92,6 +96,8 @@ public sealed class ParallelSubjectGroupService(
             return;
         }
 
+        await SubjectOfferingHistory.CaptureClosedTermsAsync(database, tenantId, classGroupId, academicSessionId,
+            DateOnly.FromDateTime(DateTime.UtcNow), cancellationToken);
         var groupIds = groups.Select(group => group.Id).ToArray();
         var hasGeneratedHistory = await database.GeneratedTimetableEntries.AnyAsync(
             x => x.TenantId == tenantId && x.ParallelSubjectGroupId.HasValue && groupIds.Contains(x.ParallelSubjectGroupId.Value),

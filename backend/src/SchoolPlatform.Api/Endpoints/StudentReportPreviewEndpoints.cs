@@ -155,6 +155,11 @@ public static class StudentReportPreviewEndpoints
             if (chosen is null)
                 return Results.BadRequest(new { error = "Selected term is not in this student's enrolled session." });
 
+            var termOptions = adminAccess
+                ? await database.AcademicTerms.AsNoTracking().Where(x => x.TenantId == tenantId && x.IsActive &&
+                    database.StudentEnrollments.Any(e => e.TenantId == tenantId && e.StudentId == studentId && e.AcademicSessionId == x.AcademicSessionId))
+                    .OrderByDescending(x => x.StartDate).Select(x => new { x.Id, Name = x.AcademicSession.Name + " · " + x.Name }).ToListAsync(cancellationToken)
+                : terms.Select(x => new { x.Id, x.Name }).ToList();
             var commentScope = $"report.teacher_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
             var canEditComment = currentUser.HasPermission("students.update");
             var detailsScope = $"report.student_details:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
@@ -193,42 +198,42 @@ public static class StudentReportPreviewEndpoints
                 x.Action == GradeScaleAction && x.EntityId == chosen.Id).OrderByDescending(x => x.CreatedAtUtc)
                 .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
             var gradeBands = gradeJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<GradeBand[]>(gradeJson);
+            var frozen = await SubjectOfferingHistory.GetSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
             var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
-                !await SubjectOfferingHistory.HasSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
+                frozen?.Members is null;
 
             var classInfo = await database.ClassGroups.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.Id == enrollment.ClassGroupId)
                 .Select(x => new { x.UsesCustomSubjectOffering })
                 .SingleAsync(cancellationToken);
 
-            var defaultIds = await SubjectOfferingHistory.ResolveDefaultsAsync(database, tenantId, enrollment.ClassGroupId,
+            var defaultIds = frozen?.SubjectIds ?? await SubjectOfferingHistory.ResolveDefaultsAsync(database, tenantId, enrollment.ClassGroupId,
                 enrollment.AcademicSessionId, chosen.Id, classInfo.UsesCustomSubjectOffering, cancellationToken);
             var offeredSubjects = await database.Subjects.AsNoTracking().Where(x => x.TenantId == tenantId && defaultIds.Contains(x.Id))
                 .Select(x => new ReportSubject(x.Id, x.Name)).ToListAsync(cancellationToken);
 
             // Resolve explicit membership from the class's real parallel timetable groups.
             // A mark is evidence to REVIEW, not permission to auto-enrol a child.
-            var memberRows = await database.ParallelSubjectGroupMembers.AsNoTracking()
+            var memberRows = frozen?.Members ?? await database.ParallelSubjectGroupMembers.AsNoTracking()
                 .Where(m => m.TenantId == tenantId && m.ParallelSubjectGroup.TenantId == tenantId &&
                     m.ParallelSubjectGroup.IsActive &&
                     m.ParallelSubjectGroup.AcademicSessionId == enrollment.AcademicSessionId &&
                     m.ParallelSubjectGroup.ClassGroupId == enrollment.ClassGroupId &&
                     m.ClassSubject.IsActive && m.ClassSubject.ClassGroupId == enrollment.ClassGroupId)
-                .Select(m => new { GroupId = m.ParallelSubjectGroupId,
-                    GroupName = m.ParallelSubjectGroup.DisplayName,
-                    m.ClassSubject.SubjectId, SubjectName = m.ClassSubject.Subject.Name })
-                .ToListAsync(cancellationToken);
-            var groupChoices = await database.StudentParallelSubjectChoices.AsNoTracking()
+                .Select(m => new SubjectOfferingHistory.ParallelMember(m.ParallelSubjectGroupId,
+                    m.ParallelSubjectGroup.DisplayName, m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name))
+                .ToArrayAsync(cancellationToken);
+            var groupChoices = frozen?.Choices?.Where(c => c.StudentId == studentId).ToArray() ?? await database.StudentParallelSubjectChoices.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.StudentId == studentId &&
                     x.AcademicSessionId == enrollment.AcademicSessionId &&
                     x.ClassGroupId == enrollment.ClassGroupId)
-                .Select(x => new { x.ParallelSubjectGroupId, x.SubjectId })
-                .ToListAsync(cancellationToken);
+                .Select(x => new SubjectOfferingHistory.ParallelChoice(x.StudentId, x.ParallelSubjectGroupId, x.SubjectId))
+                .ToArrayAsync(cancellationToken);
             var parallelGroups = memberRows.GroupBy(x => x.GroupId).Select(g => new
             {
                 groupId = g.Key,
                 groupName = g.First().GroupName ?? "Parallel subject choice",
-                selectedSubjectId = groupChoices.Where(c => c.ParallelSubjectGroupId == g.Key &&
+                selectedSubjectId = groupChoices.Where(c => c.GroupId == g.Key &&
                     g.Any(m => m.SubjectId == c.SubjectId)).Select(c => (Guid?)c.SubjectId).FirstOrDefault(),
                 options = g.GroupBy(m => m.SubjectId).Select(m => new
                     { subjectId = m.Key, subjectName = m.First().SubjectName }).ToArray()
@@ -481,7 +486,7 @@ public static class StudentReportPreviewEndpoints
                 nextTermBegins = terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.ResumeDate ??
                     terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.StartDate,
                 previousTermId = terms.LastOrDefault(x => x.SortOrder < chosen.SortOrder)?.Id,
-                terms,
+                terms = termOptions,
                 subjects,
                 totalSubjects = subjects.Length,
                 subjectsWithMarksComplete = subjects.Count(x => x.MarksComplete),

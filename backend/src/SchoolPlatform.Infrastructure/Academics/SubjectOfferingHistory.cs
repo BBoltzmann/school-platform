@@ -13,7 +13,9 @@ public static class SubjectOfferingHistory
     private const string DefaultsAction = "academics.class_subject_defaults.frozen";
     private const string PlacementAction = "academics.student_placement.archived";
     public sealed record ArchivedPlacement(Guid EnrollmentId, Guid SessionId, Guid ClassId, DateOnly From, DateOnly Until);
-    private sealed record DefaultsRecord(Guid[] SubjectIds, bool Custom);
+    public sealed record ParallelMember(Guid GroupId, string? GroupName, Guid SubjectId, string SubjectName);
+    public sealed record ParallelChoice(Guid StudentId, Guid GroupId, Guid SubjectId);
+    public sealed record DefaultsRecord(Guid[] SubjectIds, bool Custom, ParallelMember[]? Members = null, ParallelChoice[]? Choices = null);
 
     private static Guid Key(Guid classId, Guid termId) => new(SHA256.HashData(
         Encoding.UTF8.GetBytes($"class-subject-defaults:{classId:N}:{termId:N}")).AsSpan(0, 16));
@@ -34,8 +36,18 @@ public static class SubjectOfferingHistory
             var key = Key(classId, term.Id);
             if (!captured.Add(key)) continue;
             var defaults = await CurrentDefaultsAsync(db, tenantId, classId, term.AcademicSessionId, custom, ct);
+            var members = await db.ParallelSubjectGroupMembers.AsNoTracking().Where(m => m.TenantId == tenantId &&
+                m.ParallelSubjectGroup.TenantId == tenantId && m.ParallelSubjectGroup.IsActive &&
+                m.ParallelSubjectGroup.AcademicSessionId == term.AcademicSessionId && m.ParallelSubjectGroup.ClassGroupId == classId &&
+                m.ClassSubject.TenantId == tenantId && m.ClassSubject.ClassGroupId == classId && m.ClassSubject.IsActive)
+                .Select(m => new ParallelMember(m.ParallelSubjectGroupId, m.ParallelSubjectGroup.DisplayName,
+                    m.ClassSubject.SubjectId, m.ClassSubject.Subject.Name)).ToArrayAsync(ct);
+            var groups = members.Select(m => m.GroupId).Distinct().ToArray();
+            var choices = await db.StudentParallelSubjectChoices.AsNoTracking().Where(c => c.TenantId == tenantId &&
+                c.AcademicSessionId == term.AcademicSessionId && c.ClassGroupId == classId && groups.Contains(c.ParallelSubjectGroupId))
+                .Select(c => new ParallelChoice(c.StudentId, c.ParallelSubjectGroupId, c.SubjectId)).ToArrayAsync(ct);
             db.AuditLogs.Add(new AuditLog(tenantId, null, DefaultsAction, "ClassSubjectDefaults", key,
-                newValuesJson: JsonSerializer.Serialize(new DefaultsRecord(defaults, custom))));
+                newValuesJson: JsonSerializer.Serialize(new DefaultsRecord(defaults, custom, members, choices))));
         }
     }
 
@@ -45,15 +57,19 @@ public static class SubjectOfferingHistory
         return db.AuditLogs.AnyAsync(x => x.TenantId == tenantId && x.Action == DefaultsAction && x.EntityId == key, ct);
     }
 
-    public static async Task<Guid[]> ResolveDefaultsAsync(SchoolPlatformDbContext db, Guid tenantId,
-        Guid classId, Guid sessionId, Guid termId, bool custom, CancellationToken ct)
+    public static async Task<DefaultsRecord?> GetSnapshotAsync(SchoolPlatformDbContext db, Guid tenantId,
+        Guid classId, Guid termId, CancellationToken ct)
     {
         var key = Key(classId, termId);
         var json = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.Action == DefaultsAction && x.EntityId == key)
             .OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(ct);
-        return json is null ? await CurrentDefaultsAsync(db, tenantId, classId, sessionId, custom, ct)
-            : JsonSerializer.Deserialize<DefaultsRecord>(json)!.SubjectIds;
+        return json is null ? null : JsonSerializer.Deserialize<DefaultsRecord>(json);
     }
+
+    public static async Task<Guid[]> ResolveDefaultsAsync(SchoolPlatformDbContext db, Guid tenantId,
+        Guid classId, Guid sessionId, Guid termId, bool custom, CancellationToken ct) =>
+        (await GetSnapshotAsync(db, tenantId, classId, termId, ct))?.SubjectIds ??
+        await CurrentDefaultsAsync(db, tenantId, classId, sessionId, custom, ct);
 
     private static async Task<Guid[]> CurrentDefaultsAsync(SchoolPlatformDbContext db, Guid tenantId, Guid classId, Guid sessionId, bool custom, CancellationToken ct)
     {
