@@ -21,6 +21,7 @@ public static class AssessmentEligibility
              x.AcademicTermId == termId && x.SubjectId == subjectId).OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
              .Select(x => x.Selection).FirstOrDefault()
          where selection != "Exclude" && (selection == "Include" || !e.ClassGroup.UsesCustomSubjectOffering ||
+             !db.ClassSubjects.Any(x => x.TenantId == tenantId && x.ClassGroupId == classId && x.IsActive && x.Subject.IsActive) ||
              db.ClassSubjects.Any(x => x.TenantId == tenantId && x.ClassGroupId == classId && x.SubjectId == subjectId && x.IsActive && x.Subject.IsActive))
          select e).Where(e =>
             !db.ParallelSubjectGroupMembers.Any(m =>
