@@ -149,8 +149,24 @@ disposable `postgres:17` service as part of the full-flow verification.
 Server-side settings, by name only (no values, no secrets):
 
 - `ONE_TIME_CODE_HMAC_KEY` — **new, required** (32–1024 characters). Absence is fail-closed.
-- `EMAIL_PROVIDER`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
-  `SMTP_ENABLE_TLS` — existing, reused (TLS + credential requirements apply in production).
+- `EMAIL_PROVIDER` — `smtp`, `https` (`resend` also accepted) or `gmail` (`google` also accepted).
+  `https` selects the HTTPS sender (Resend-style REST) and never needs `SMTP_*` variables.
+  `gmail` selects the Gmail API sender and never needs `SMTP_*` variables.
+- `EMAIL_HTTPS_ENDPOINT` — optional HTTPS endpoint (defaults to `https://api.resend.com/emails`;
+  HTTP only on loopback).
+- `EMAIL_API_KEY` — required when `EMAIL_PROVIDER=https`. Provider REST API key, environment only.
+- `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` — required when
+  `EMAIL_PROVIDER=gmail`. OAuth2 client credentials + a refresh token minted once for the
+  dedicated Gmail sender account (see `docs/authentication.md` → Gmail sender). Environment only.
+- `GMAIL_TOKEN_ENDPOINT`, `GMAIL_API_ENDPOINT` — optional endpoint overrides; HTTPS absolute
+  URLs (HTTP only on loopback). Defaults: `https://oauth2.googleapis.com/token` and
+  `https://gmail.googleapis.com/gmail/v1/users/me/messages/send`.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_ENABLE_TLS` —
+  existing, reused for the SMTP sender (TLS + credential requirements apply in production).
+- `SMTP_FROM` — reused as the sender address for the HTTPS and Gmail senders (for the Gmail
+  sender it must be the dedicated Gmail sender account's address).
+- `EMAIL_SEND_TIMEOUT_SECONDS` — optional bounded wait (1–25, default 20) so a slow
+  or unreachable provider cannot outwait the frontend's 30-second BFF bound.
 - `PASSWORD_RESET_BASE_URL` — existing, for the reset-link flow (unchanged).
 - `ALLOW_PUBLIC_SCHOOL_SIGNUP` — existing, for public school signup (unchanged).
 - `TEMP_PASSWORD_RESET_ENABLED` / `TEMP_PASSWORD_RESET_CODE` — existing, operator-only, unaffected.
@@ -251,5 +267,7 @@ Paths are relative to the repository root.
 | `frontend/web/tests/staff-one-time-code.mjs` | 117/117 tests (staff form, payloads, BFF forwarding/sanitization, link routing, health gate). |
 | `frontend/web/e2e/smtp-inbox.mjs` | Isolated SMTP capture inbox for e2e (never logs bodies). |
 | `frontend/web/e2e/staff-one-time-code-flow.mjs` | End-to-end drive: login -> reset link -> code request -> isolated-inbox code (never logged) -> wrong/expired/reused/cross-school codes -> resend/attempt limits -> reset -> old password + pre-reset session rejected -> new password signs in. |
-| `.github/workflows/staff-one-time-code-e2e.yml` | GitHub Actions: real ASP.NET API + real frontend + disposable PostgreSQL + isolated SMTP capture inbox. |
+| `.github/workflows/staff-one-time-code-e2e.yml` | GitHub Actions: real ASP.NET API + real frontend + disposable PostgreSQL + isolated SMTP / HTTPS / Gmail capture inbox (three legs). |
+| `frontend/web/e2e/gmail-inbox.mjs` | Isolated Gmail-API capture harness for e2e (token exchange + base64url RFC 2822 message capture; never logs bodies or tokens). |
+| `backend/src/SchoolPlatform.Api/Services/GmailEmailSender.cs` | Gmail API sender (gmail.send scope) behind the same `IEmailSender` contract as SMTP/HTTPS. |
 | `docs/staff-one-time-code.md` | This file. |

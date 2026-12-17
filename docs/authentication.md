@@ -13,18 +13,210 @@ Set these in Railway's environment; do not put provider credentials in source fi
 | Variable | Value / purpose |
 | --- | --- |
 | `PASSWORD_RESET_BASE_URL` | The canonical Vercel frontend **origin**, e.g. `https://your-school-platform.vercel.app`. No path, query or fragment. Links use `/reset-password?token=...`. |
-| `EMAIL_PROVIDER` | `smtp` |
-| `SMTP_HOST` | Your email provider's SMTP hostname. |
+| `EMAIL_PROVIDER` | `smtp`, `https` (`resend` is also accepted) or `gmail` (`google` is also accepted). `https` selects the HTTPS sender and never needs SMTP variables. `gmail` selects the Gmail sender and never needs SMTP variables. |
+| `EMAIL_HTTPS_ENDPOINT` | Optional HTTPS endpoint override (HTTPS absolute URL; HTTP only for loopback). Defaults to the Resend completions path `https://api.resend.com/emails`. |
+| `EMAIL_API_KEY` | Required when `EMAIL_PROVIDER=https`. The provider REST API key (Bearer token), environment only. |
+| `GMAIL_CLIENT_ID` | Required when `EMAIL_PROVIDER=gmail`. The OAuth2 client ID of the dedicated Gmail sender's Google Cloud project, environment only. |
+| `GMAIL_CLIENT_SECRET` | Required when `EMAIL_PROVIDER=gmail`. The OAuth2 client secret of the dedicated Gmail sender's Google Cloud project, environment only. |
+| `GMAIL_REFRESH_TOKEN` | Required when `EMAIL_PROVIDER=gmail`. A refresh token minted for the dedicated Gmail sender account (see the Gmail sender section), environment only. |
+| `GMAIL_TOKEN_ENDPOINT` | Optional oauth2 endpoint override (HTTPS absolute URL; HTTP only for loopback). Defaults to `https://oauth2.googleapis.com/token`. |
+| `GMAIL_API_ENDPOINT` | Optional Gmail API send-endpoint override (HTTPS absolute URL; HTTP only for loopback). Defaults to `https://gmail.googleapis.com/gmail/v1/users/me/messages/send`. |
+| `SMTP_FROM` | An authorized, verified sender address. Required for all three senders: SMTP, HTTPS and Gmail (reused for the HTTPS and Gmail senders). For the Gmail sender it must be the dedicated Gmail sender account's address. |
+| `EMAIL_SEND_TIMEOUT_SECONDS` | Optional (1–25, default 20). Bounded wait on the provider so a slow or unreachable provider cannot hang a request. The backend never outwaits the frontend's 30-second bound. |
+| `SMTP_HOST` | Your email provider's SMTP hostname. Required only for `EMAIL_PROVIDER=smtp`. |
 | `SMTP_PORT` | STARTTLS submission port, normally `587` (the default). Implicit TLS on port 465 is not supported by this transport. |
-| `SMTP_FROM` | An authorized, verified sender address. |
-| `SMTP_USERNAME` | Provider SMTP username, environment only. |
-| `SMTP_PASSWORD` | Provider SMTP credential, environment only. |
+| `SMTP_USERNAME` | Provider SMTP username, environment only. Required for the SMTP sender in production. |
+| `SMTP_PASSWORD` | Provider SMTP credential, environment only. Required for the SMTP sender in production. |
 | `SMTP_ENABLE_TLS` | `true` (default). Required outside Development. |
 | `ALLOW_PUBLIC_SCHOOL_SIGNUP` | `false` by default; set `true` only to allow creation of new schools. |
 
 The existing `ConnectionStrings__DefaultConnection`, `Jwt__Key`, `Jwt__Issuer`, and
 `Jwt__Audience` configuration remains required. The API must run in Production on
 Railway; the development bootstrap and initial-password routes are not mapped there.
+
+### HTTPS sender (plan-friendly delivery)
+
+Railway Free, Trial and Hobby plans block outbound SMTP (ports 25/465/587/2525), so
+`EMAIL_PROVIDER=smtp` cannot deliver there. `EMAIL_PROVIDER=https` selects an HTTPS
+delivery sender (Resend-style REST: `POST {endpoint}` with `Authorization: Bearer`,
+body `{from, to, subject, text}`). The HTTPS sender is additive and safe to roll
+back: set `EMAIL_PROVIDER=smtp` and the SMTP variables back and the same
+`IEmailSender` contract serves both.
+
+- `EMAIL_PROVIDER=https` (or `resend`)
+- `EMAIL_HTTPS_ENDPOINT` — optional; defaults to `https://api.resend.com/emails`.
+- `EMAIL_API_KEY` — provider API key (Bearer), environment only, never committed or logged.
+- `SMTP_FROM` — verified sender address (reused, no new variable).
+- `EMAIL_SEND_TIMEOUT_SECONDS` — optional (1–25, default 20).
+
+### HTTPS sender verification (controlled mailbox only)
+
+1. Set the HTTPS variables in Railway for the API service, then restart/redeploy.
+2. `GET /api/auth/one-time-code/health` returns `200 {available:true}` (unchanged;
+   this only confirms the one-time-code key, never delivery).
+3. As an administrator, open a staff profile and click **Send recovery
+   instructions** for a controlled test staff member. Expect
+   **Instructions sent** and the email in the controlled mailbox (the code is
+   readable there, never on the admin page).
+4. Staff self-service: staff login → Forgot password → request code for the
+   controlled test account; the code must arrive in the controlled mailbox.
+5. Only after both paths deliver, remove the now-unused `SMTP_HOST`/`SMTP_PORT`/
+   `SMTP_USERNAME`/`SMTP_PASSWORD`/`SMTP_ENABLE_TLS` from Railway (leave
+   `SMTP_FROM` — it is reused). Restart/redeploy and repeat steps 2–4.
+
+### Gmail sender (API over HTTPS, no SMTP ports)
+
+Railway Free, Trial and Hobby plans block outbound SMTP (ports 25/465/587/2525), so
+`EMAIL_PROVIDER=smtp` cannot deliver there — the same reason the HTTPS sender
+exists. For a managed, provider-account-backed delivery path,
+`EMAIL_PROVIDER=gmail` selects a **Gmail API sender**: it authenticates as a
+dedicated Gmail sender account via the `gmail.send` OAuth2 scope (a plain
+sensitive scope — no CASA / restricted-scope assessment is required for it), then
+POSTs an RFC 2822 message base64url-encoded in the `raw` field to
+`https://gmail.googleapis.com/gmail/v1/users/me/messages/send`. The sender is
+additive and safe to roll back: set `EMAIL_PROVIDER=smtp` (or `https`) and the same
+`IEmailSender` contract serves both. Sends happen **as the dedicated Gmail sender
+account**; the message `From` address is taken from `SMTP_FROM` and must be that
+account's address.
+
+Unlike the HTTPS sender, the Gmail sender never needs a REST API key: it uses the
+OAuth2 refresh-token flow instead. Configuration is read from the environment only
+and fails closed when incomplete:
+
+- `EMAIL_PROVIDER=gmail` (or `google`)
+- `GMAIL_CLIENT_ID` — the OAuth2 client ID of the dedicated sender's Google Cloud project (environment only, never committed or logged).
+- `GMAIL_CLIENT_SECRET` — the OAuth2 client secret of the dedicated sender's Google Cloud project (environment only, never committed or logged).
+- `GMAIL_REFRESH_TOKEN` — a refresh token minted once for the dedicated sender account (see the refresh-token lifecycle below). The token belongs to ONE dedicated Gmail account and is never shared between senders.
+- `GMAIL_TOKEN_ENDPOINT` — optional; defaults to `https://oauth2.googleapis.com/token`. HTTPS absolute URL; HTTP is allowed on loopback only (isolated CI harness / local development). No query, fragment or userinfo.
+- `GMAIL_API_ENDPOINT` — optional; defaults to `https://gmail.googleapis.com/gmail/v1/users/me/messages/send`. HTTPS absolute URL; HTTP is allowed on loopback only.
+- `SMTP_FROM` — the dedicated Gmail sender account's address (reused variable, no new variable).
+- `EMAIL_SEND_TIMEOUT_SECONDS` — optional (1–25, default 20).
+
+The send has the same bounded-wait contract as the other senders (1–25s, default 20)
+and is logged sanitized: provider status codes and failure categories only — never
+credentials, tokens, recipients, codes, or bodies. Non-ASCII subjects are
+RFC 2047-encoded to keep the message header safe; ASCII subjects keep their
+familiar form.
+
+#### Google Cloud setup (one per dedicated sender account)
+
+1. Create a Google Cloud project for the dedicated Gmail sender (separate from any
+   other project). Do not reuse a production project that other services depend on.
+2. Enable the **Gmail API** for that project.
+3. Configure the **OAuth consent screen**: set the contact email to the dedicated
+   sender account address (the `SMTP_FROM` address), keep the scope list limited to
+   `gmail.send` (`https://www.googleapis.com/auth/gmail.send`), and choose an audience
+   appropriate to the deployment:
+   - **Internal** audience — only for Google Workspace/Cloud organizations with
+     Workspace or Cloud Identity accounts; keeps the app unverified and does not
+     show the "unverified app" warning.
+   - **External** audience with **Testing** status — unsuitable for production
+     delivery (see the lifecycle below).
+   - **External** audience with the app **published** — removes the 7-day clock and
+     the 100-test-user cap but still shows Google's "unverified app" warning to
+     users who consent; it is not an "verified" app.
+4. Create a **Desktop app** (or Web application) OAuth2 client in Google Cloud
+   Console. Only the client ID and client secret are needed by this sender; the
+   client secret is environment-only and never belongs in source, logs or the
+   PR body.
+5. From a one-time, controlled consent step, capture the **refresh token** for the
+   dedicated sender account (see below).
+6. Store `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` and
+   `SMTP_FROM` in Railway. Do not commit them; do not paste them in chat messages,
+   issues, or PR bodies.
+
+#### Refresh-token lifecycle (important)
+
+The sender receives a **refresh token once**, at initial consent, and exchanges it
+for short-lived access tokens automatically at send time. Lifecycle facts to plan
+around:
+
+- The token is minted only by the OAuth consent screen with
+  `access_type=offline`. Without `offline`, Google returns no refresh token, and
+  `prompt=consent` is needed to force issuance on a later re-consent.
+- **Testing status** (unpublished, external audience): refresh tokens expire after
+  **7 days**, and the app may only serve **100 users** (including the test-account
+  you consented during setup). Suitable for demos and development only — not for
+  production delivery.
+- **Published** app (External audience, published): refresh tokens are **long-lived**
+  — they do not expire on a 7-day clock — but the app shows Google's "unverified app"
+  warning to users who consent, and the ~100-user cap still applies to
+  unverified/published-but-unverified apps. Publishing does NOT grant verification:
+  gmail.send remains a sensitive scope; to serve more users or anyone at all beyond
+  a controlled deployment, the app must go through Google's verification process
+  (which for a sensitive scope includes an assessment/review).
+  **Internal** audience (Workspace/Cloud Identity only) avoids this entirely: the app
+  stays unverified and shows no warning, and the delivery path serves only accounts
+  in the same Google Workspace/Cloud organization.
+- Each refresh token is limited to **one dedicated Gmail sender account** and a
+  single Google Cloud project; do not reuse the token across apps or across
+  senders. Google allows at most **100 live refresh tokens per user per client**
+  — a re-consent issues a new token and the older ones stay active until used,
+  so re-consents should be rare and deliberate.
+- A refresh token is invalidated if its user **changes the password** for the Gmail
+  account (Gmail-scope tokens are revoked) or after **6 months** of unused
+  re-consent. Rotating the client secret or the refresh token requires a one-time
+  re-consent.
+- The access token is exchanged automatically per send; the sender does not cache
+  access tokens. On a 401, the sender fails closed and the next send re-exchanges —
+  it does not retry with a stale token. On an `invalid_grant`, the token is dead:
+  re-mint the refresh token (see below) instead of retrying.
+- The one-time consent (and re-consent after any invalidation) MUST be performed by
+  a human with owner access to the dedicated sender account, outside the delivery
+  path; the sender never asks the end user to consent.
+
+#### Minting the refresh token (one-time, manual step)
+
+1. In Google Cloud Console for the dedicated project, open **APIs & Services → OAuth consent screen** and confirm the scope list includes `gmail.send`.
+2. Navigate to the consent URL in a controlled browser:
+   `https://accounts.google.com/o/oauth2/v2/auth?scope=https://www.googleapis.com/auth/gmail.send&access_type=offline&prompt=consent&redirect_uri=<the dedicated account's loopback redirect>&client_id=<GMAIL_CLIENT_ID>`.
+3. Sign in with the dedicated sender account, complete the consent screen (which
+   shows the sensitive-scope warning even for testers), and authorize.
+4. The consent page returns an authorization code; exchange it once with the
+   Google token endpoint for a refresh token:
+   `POST https://oauth2.googleapis.com/token` with `grant_type=authorization_code`,
+   `code`, `client_id`, `client_secret`, `redirect_uri`.
+5. Copy the `refresh_token` into Railway (`GMAIL_REFRESH_TOKEN`). The access token
+   and its 1-hour lifetime are NOT stored; they are re-exchanged at send time.
+
+A full worked example with screenshots is intentionally out of scope here — this
+document is the one-page setup contract; the actual one-time consent stays a
+manual, supervised step in the Google Cloud Console.
+
+#### Gmail sender verification (controlled mailbox only)
+
+1. Set the Gmail variables in Railway for the API service, then restart/redeploy.
+2. `GET /api/auth/one-time-code/health` returns `200 {available:true}` (unchanged;
+   this only confirms the one-time-code key, never delivery).
+3. As an administrator, open a staff profile and click **Send recovery
+   instructions** for a controlled test staff member. Expect **Instructions sent**
+   and the email in the dedicated Gmail sender account's mailbox (the code is
+   readable there, never on the admin page).
+4. Staff self-service: staff login → Forgot password → request code for the
+   controlled test account; the code must arrive in the same dedicated mailbox.
+5. Only after both paths deliver, remove the now-unused SMTP variables from Railway
+   (leave `SMTP_FROM` — it is reused). Restart/redeploy and repeat steps 2–4.
+
+#### Notes and limits
+
+- Deliveries go through the dedicated Gmail sender account’s Gmail API quota.
+  Personal accounts are roughly 500 sends/day; Workspace accounts ~2,000/day; the
+  daily quota unit is ~100 per send (including any send that fails).
+- `gmail.send` is a sensitive scope. Do NOT use `gmail.modify` or `gmail.compose`
+  or `gmail.readonly` — those are restricted scopes requiring a CASA assessment.
+- Do not ship the dedicated refresh token in source, settings files, or CI logs.
+  In this repository’s CI the sender is verified only against a loopback harness,
+  never a real account.
+
+#### Files added / changed for the Gmail sender
+
+| File | Change |
+| --- | --- |
+| `backend/src/SchoolPlatform.Api/Services/GmailEmailSender.cs` | New Gmail API sender (gmail.send scope): OAuth2 refresh-token flow → RFC 2047/base64url MIME message → Gmail API send. Same fail-closed contract as the HTTPS/SMTP senders. |
+| `backend/src/SchoolPlatform.Api/Program.cs` | Registers the Gmail sender under `EMAIL_PROVIDER=gmail\|google` (same `IEmailSender` factory). |
+| `frontend/web/e2e/gmail-inbox.mjs` | New isolated Gmail-API capture harness (loopback only): token exchange + base64url message capture, metadata-only logging. |
+| `.github/workflows/staff-one-time-code-e2e.yml` | New `verify-gmail` job (isolated harness + disposable database + real frontend), mirroring the HTTPS and SMTP legs. |
+| `docs/authentication.md` | Documents the Gmail sender: Google Cloud setup, refresh-token lifecycle, env names, verification. |
 
 Set these in Vercel's environment, using `frontend/web` as the project root:
 

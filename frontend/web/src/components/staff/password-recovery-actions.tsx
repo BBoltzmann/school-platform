@@ -2,61 +2,62 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  ADMIN_RECOVERY_MESSAGES,
+  ADMIN_RECOVERY_CLIENT_TIMEOUT_MS,
+  adminRecoveryOutcome,
+  isAbortLike,
+} from "@/lib/auth/admin-recovery";
 
 type RecoveryResult = {
   status: string;
+  success: boolean;
   message: string;
-  warning?: string | null;
+  warning: string | null;
 };
 
-function messageFor(status: string, fallback: string): string {
-  if (status === "unauthenticated") return "You need to sign in again.";
-  if (status === "forbidden") return "Your account does not have permission to send recovery instructions.";
-  if (status === "not_found") return "Staff member was not found.";
-  if (status === "cooldown") return "Recovery instructions were sent recently. Try again shortly.";
-  return fallback;
+function titleFor(status: string, success: boolean): string {
+  if (success) return "Instructions sent";
+  if (status === "cooldown") return "Not sent right now";
+  return "Could not send";
 }
 
 export function PasswordRecoveryActions({ staffId }: { staffId: string }) {
   const [result, setResult] = useState<RecoveryResult | null>(null);
   const [sending, setSending] = useState(false);
-  const [networkError, setNetworkError] = useState(false);
+  const [networkError, setNetworkError] = useState<null | "timeout" | "unreachable">(null);
 
   async function send() {
     setSending(true);
-    setNetworkError(false);
+    setNetworkError(null);
     setResult(null);
     try {
       const response = await fetch(`/api/staff/${staffId}/password-recovery`, {
         method: "POST",
+        // Bounded wait: a stalled provider or backend must not hang the card
+        // in "Sending…" forever. The backend's own send is already capped.
+        signal: AbortSignal.timeout(ADMIN_RECOVERY_CLIENT_TIMEOUT_MS),
       });
-      const payload = await response.json().catch(() => ({}));
-      const status = typeof payload?.status === "string" ? payload.status : "unavailable";
+      const payload = await response.json().catch(() => null);
+      const outcome = adminRecoveryOutcome(payload, response.ok);
       setResult({
-        status,
-        message: messageFor(status, typeof payload?.message === "string" ? payload.message : "The authentication service is unavailable. Please try again later."),
-        warning: typeof payload?.warning === "string" ? payload.warning : null,
+        status: outcome.status,
+        success: outcome.success,
+        message: outcome.message,
+        warning: outcome.warning,
       });
-    } catch {
-      setNetworkError(true);
+    } catch (error) {
+      setNetworkError(isAbortLike(error) ? "timeout" : "unreachable");
     } finally {
       setSending(false);
     }
   }
 
-  const tone =
-    result?.status === "sent"
-      ? "border-green-200 bg-green-50 text-green-800"
-      : result?.status === "cooldown"
-        ? "border-amber-200 bg-amber-50 text-amber-800"
-        : "border-red-200 bg-red-50 text-red-800";
-
-  const title =
-    result?.status === "sent"
-      ? "Instructions sent"
-      : result?.status === "cooldown"
-        ? "Not sent right now"
-        : "Could not send";
+  const tone = result?.success
+    ? "border-green-200 bg-green-50 text-green-800"
+    : result?.status === "cooldown"
+      ? "border-amber-200 bg-amber-50 text-amber-800"
+      : "border-red-200 bg-red-50 text-red-800";
 
   return (
     <section className="rounded-xl border bg-card p-5 shadow-sm">
@@ -73,15 +74,19 @@ export function PasswordRecoveryActions({ staffId }: { staffId: string }) {
         {sending ? "Sending…" : "Send recovery instructions"}
       </Button>
 
-      {networkError && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          The authentication service is unreachable. Please try again later.
-        </p>
+      {networkError === "timeout" && (
+        <p role="alert" className="mt-3 text-sm text-red-700">{ADMIN_RECOVERY_MESSAGES.timeout}</p>
+      )}
+      {networkError === "unreachable" && (
+        <p role="alert" className="mt-3 text-sm text-red-700">{ADMIN_RECOVERY_MESSAGES.unreachable}</p>
       )}
 
       {result && (
-        <div role={result.status === "sent" ? "status" : "alert"} className={`mt-3 rounded-md border p-3 text-sm ${tone}`}>
-          <div className="font-medium">{title}</div>
+        <div
+          role={result.success ? "status" : "alert"}
+          className={`mt-3 rounded-md border p-3 text-sm ${tone}`}
+        >
+          <div className="font-medium">{titleFor(result.status, result.success)}</div>
           <div className="mt-1">{result.message}</div>
           {result.warning && (
             <div className="mt-2 border-t pt-2 text-xs">{result.warning}</div>
