@@ -118,7 +118,7 @@ public sealed class AuthenticationService : IAuthenticationService
             where
                 membershipRole.TenantId == tenant.Id &&
                 membershipRole.MembershipId == membership.Id &&
-                role.IsActive
+                role.TenantId == tenant.Id && role.IsActive
             select role.Name
         )
         .Distinct()
@@ -127,6 +127,7 @@ public sealed class AuthenticationService : IAuthenticationService
 
         var permissions = await (
             from membershipRole in _database.MembershipRoles
+            join role in _database.Roles on membershipRole.RoleId equals role.Id
             join rolePermission in _database.RolePermissions
                 on membershipRole.RoleId equals rolePermission.RoleId
             join permission in _database.Permissions
@@ -134,6 +135,7 @@ public sealed class AuthenticationService : IAuthenticationService
             where
                 membershipRole.TenantId == tenant.Id &&
                 membershipRole.MembershipId == membership.Id &&
+                role.TenantId == tenant.Id && role.IsActive &&
                 rolePermission.TenantId == tenant.Id
             select permission.Code
         )

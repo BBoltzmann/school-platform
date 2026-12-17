@@ -131,11 +131,42 @@ builder.Services
                     return;
                 }
 
-                var tenantClaim = context.Principal?.FindFirstValue("tenant_id");
-                if (!string.IsNullOrWhiteSpace(tenantClaim)
-                    && (!Guid.TryParse(tenantClaim, out var tenantId)
-                        || !await database.Tenants.AsNoTracking().AnyAsync(x => x.Id == tenantId && x.IsActive, context.HttpContext.RequestAborted)))
-                    context.Fail("School access is suspended.");
+                var ct = context.HttpContext.RequestAborted;
+                var principal = context.Principal!;
+                if (principal.HasClaim("platform_role", PlatformRoles.SuperAdmin))
+                {
+                    if (!await database.PlatformRoleAssignments.AnyAsync(x => x.UserId == userId &&
+                        x.Role == PlatformRoles.SuperAdmin && x.IsActive, ct))
+                        context.Fail("Platform access is no longer active.");
+                    return;
+                }
+
+                if (!Guid.TryParse(principal.FindFirstValue("tenant_id"), out var tenantId) ||
+                    !Guid.TryParse(principal.FindFirstValue("membership_id"), out var membershipId) ||
+                    !await database.TenantMemberships.AsNoTracking().AnyAsync(x => x.Id == membershipId &&
+                        x.TenantId == tenantId && x.UserId == userId && x.IsActive && x.Tenant.IsActive, ct))
+                {
+                    context.Fail("School membership is no longer active.");
+                    return;
+                }
+
+                var roles = from assignment in database.MembershipRoles
+                    join role in database.Roles on assignment.RoleId equals role.Id
+                    where assignment.MembershipId == membershipId && assignment.TenantId == tenantId &&
+                        role.TenantId == tenantId && role.IsActive
+                    select role;
+                var activeRoles = (await roles.Select(x => x.Name).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var activePermissions = (await (from role in roles
+                    join grant in database.RolePermissions on role.Id equals grant.RoleId
+                    join permission in database.Permissions on grant.PermissionId equals permission.Id
+                    where grant.TenantId == tenantId
+                    select permission.Code).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                // Never upgrade an existing bearer token; intersect issued claims with current grants.
+                foreach (var identity in principal.Identities)
+                    foreach (var claim in identity.Claims.Where(c =>
+                        (c.Type == ClaimTypes.Role && !activeRoles.Contains(c.Value)) ||
+                        (c.Type == "permission" && !activePermissions.Contains(c.Value))).ToArray())
+                        identity.RemoveClaim(claim);
             }
         };
         options.TokenValidationParameters =

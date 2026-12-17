@@ -84,11 +84,27 @@ public static class SubjectOfferingHistory
         db.AuditLogs.Add(new AuditLog(tenantId, null, PlacementAction, "StudentPlacement", studentId,
             newValuesJson: JsonSerializer.Serialize(placement)));
 
+    public static async Task<IReadOnlyDictionary<Guid, ArchivedPlacement>> ResolvePlacementsAsync(SchoolPlatformDbContext db,
+        Guid tenantId, Guid[] studentIds, Guid sessionId, DateOnly asOf, CancellationToken ct)
+    {
+        var rows = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.Action == PlacementAction &&
+            x.EntityId.HasValue && studentIds.Contains(x.EntityId.Value))
+            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id)
+            .Select(x => new { StudentId = x.EntityId!.Value, x.NewValuesJson }).ToListAsync(ct);
+        var placements = new Dictionary<Guid, ArchivedPlacement>();
+        foreach (var row in rows)
+        {
+            if (placements.ContainsKey(row.StudentId)) continue;
+            var placement = JsonSerializer.Deserialize<ArchivedPlacement>(row.NewValuesJson!);
+            if (placement is not null && placement.SessionId == sessionId && placement.From <= asOf && asOf < placement.Until)
+                placements.Add(row.StudentId, placement);
+        }
+        return placements;
+    }
+
     public static async Task<ArchivedPlacement?> ResolvePlacementAsync(SchoolPlatformDbContext db, Guid tenantId, Guid studentId, Guid sessionId, DateOnly asOf, CancellationToken ct)
     {
-        var records = await db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.Action == PlacementAction && x.EntityId == studentId)
-            .OrderByDescending(x => x.CreatedAtUtc).ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).ToListAsync(ct);
-        return records.Select(x => JsonSerializer.Deserialize<ArchivedPlacement>(x!)).FirstOrDefault(x => x is not null &&
-            x.SessionId == sessionId && x.From <= asOf && asOf < x.Until);
+        var placements = await ResolvePlacementsAsync(db, tenantId, [studentId], sessionId, asOf, ct);
+        return placements.GetValueOrDefault(studentId);
     }
 }

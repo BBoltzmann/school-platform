@@ -38,10 +38,12 @@ public static class StudentReportPreviewEndpoints
             var enrollments = await db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tid && x.Student.TenantId == tid &&
                 x.AcademicSessionId == term.AcademicSessionId).OrderBy(x => x.Student.LastName).ThenBy(x => x.Student.FirstName)
                 .ThenBy(x => x.Student.AdmissionNumber).Select(x => new { x.StudentId, x.ClassGroupId, x.EnrollmentDate, x.IsActive }).ToListAsync(ct);
+            var archivedPlacements = await SubjectOfferingHistory.ResolvePlacementsAsync(db, tid,
+                enrollments.Select(x => x.StudentId).Distinct().ToArray(), term.AcademicSessionId, term.EndDate, ct);
             var ids = new List<Guid>();
             foreach (var row in enrollments)
             {
-                var archived = await SubjectOfferingHistory.ResolvePlacementAsync(db, tid, row.StudentId, term.AcademicSessionId, term.EndDate, ct);
+                var archived = archivedPlacements.GetValueOrDefault(row.StudentId);
                 if (archived?.ClassId == classId || (archived is null && row.ClassGroupId == classId && row.EnrollmentDate <= term.EndDate && row.IsActive))
                     ids.Add(row.StudentId);
             }
