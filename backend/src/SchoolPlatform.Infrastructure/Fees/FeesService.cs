@@ -1813,12 +1813,12 @@ public sealed class FeesService : IFeesService
             .AsNoTracking()
             .Where(x => x.TenantId == tenantId && activePaymentIds.Contains(x.FeePaymentId))
             .GroupBy(x => x.FeePaymentId)
-            .Select(group => new { PaymentId = studentId, Amount = group.Sum(x => x.Amount) })
+            .Select(group => new { PaymentId = group.Key, Amount = group.Sum(x => x.Amount) })
             .ToDictionaryAsync(x => x.PaymentId, x => x.Amount, cancellationToken);
         var unallocatedByStudent = activePayments
             .GroupBy(x => x.StudentId)
             .ToDictionary(
-                group => studentId,
+                group => group.Key,
                 group => group.Sum(payment => Math.Max(payment.Amount - allocatedByPayment.GetValueOrDefault(payment.Id), 0m)));
 
         var discountsByStudent = await _database.StudentDiscountAssignments
@@ -1827,7 +1827,7 @@ public sealed class FeesService : IFeesService
                         (x.AcademicTermId == academicTermId || x.AcademicTermId == null) &&
                         x.Status == FinanceRecordStatus.Active)
             .GroupBy(x => x.StudentId)
-            .ToDictionaryAsync(group => studentId, group => group.Sum(x => x.AppliedAmount), cancellationToken);
+            .ToDictionaryAsync(group => group.Key, group => group.Sum(x => x.AppliedAmount), cancellationToken);
         var adjustments = await _database.StudentFeeAdjustments
             .AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.AcademicSessionId == academicSessionId &&
