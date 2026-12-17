@@ -162,13 +162,40 @@ public sealed class PostgresTimetableTests
         await using var db = fixture.Open();
         var timetableId = Guid.NewGuid();
         var entryId = Guid.NewGuid();
+        var studentId = await db.Students.Select(x => x.Id).SingleAsync();
+        var enrollmentId = Guid.NewGuid();
+        var assessmentId = Guid.NewGuid();
+        var scoreId = Guid.NewGuid();
+        var teacherCommentId = Guid.NewGuid();
+        var principalCommentId = Guid.NewGuid();
+        var detailId = Guid.NewGuid();
+        var gradeKeyId = Guid.NewGuid();
+        var teacherAction = $"report.teacher_comment:{fixture.TermId:N}:{fixture.ClassId:N}";
+        var principalAction = $"report.principal_comment:{fixture.TermId:N}:{fixture.ClassId:N}";
+        var detailsAction = $"report.student_details:{fixture.TermId:N}:{fixture.ClassId:N}";
+        const string teacherJson = "\"Fictional teacher comment\"";
+        const string principalJson = "\"Fictional principal comment\"";
+        const string gradeKeyJson = "[{\"Minimum\":70,\"Grade\":\"A1\",\"Description\":\"Fictional\"},{\"Minimum\":0,\"Grade\":\"F9\",\"Description\":\"Fictional\"}]";
+        const string detailsJson = "{\"SchoolOpened\":100,\"Present\":98,\"Absent\":2,\"Ratings\":{\"Neatness\":3}}";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO student_enrollments ("Id", "TenantId", "StudentId", "AcademicSessionId", "AcademicLevelId", "ClassGroupId", "EnrollmentDate", "IsCurrent", "IsActive", "CreatedAtUtc")
+            SELECT {enrollmentId}, {fixture.TenantId}, {studentId}, {fixture.SessionId}, "AcademicLevelId", "Id", DATE '2026-09-01', TRUE, TRUE, {DateTime.UtcNow}
+            FROM class_groups WHERE "Id" = {fixture.ClassId};
+            INSERT INTO academic_assessments ("Id", "TenantId", "AcademicSessionId", "AcademicTermId", "ClassGroupId", "SubjectId", "Type", "Title", "MaximumScore", "WeightPercentage", "SortOrder", "IsActive", "CreatedAtUtc")
+            VALUES ({assessmentId}, {fixture.TenantId}, {fixture.SessionId}, {fixture.TermId}, {fixture.ClassId}, {fixture.SubjectIds[0]}, 'Test', 'Fictional historical mark', 20, 40, 1, TRUE, {DateTime.UtcNow});
+            INSERT INTO academic_assessment_scores ("Id", "TenantId", "AcademicAssessmentId", "StudentId", "RawScore", "UpdatedAtUtc", "CreatedAtUtc")
+            VALUES ({scoreId}, {fixture.TenantId}, {assessmentId}, {studentId}, 17, {DateTime.UtcNow}, {DateTime.UtcNow});
+            INSERT INTO audit_logs ("Id", "TenantId", "Action", "EntityType", "EntityId", "NewValuesJson", "CreatedAtUtc") VALUES
+            ({teacherCommentId}, {fixture.TenantId}, {teacherAction}, 'StudentReport', {studentId}, CAST({teacherJson} AS jsonb), {DateTime.UtcNow}),
+            ({principalCommentId}, {fixture.TenantId}, {principalAction}, 'StudentReport', {studentId}, CAST({principalJson} AS jsonb), {DateTime.UtcNow}),
+            ({detailId}, {fixture.TenantId}, {detailsAction}, 'StudentReport', {studentId}, CAST({detailsJson} AS jsonb), {DateTime.UtcNow}),
+            ({gradeKeyId}, {fixture.TenantId}, 'report.grade_scale.configured', 'AcademicTerm', {fixture.TermId}, CAST({gradeKeyJson} AS jsonb), {DateTime.UtcNow});
             INSERT INTO generated_timetables ("Id", "TenantId", "AcademicSessionId", "AcademicTermId", "GeneratedAtUtc", "CreatedAtUtc")
             VALUES ({timetableId}, {fixture.TenantId}, {fixture.SessionId}, {fixture.TermId}, {DateTime.UtcNow}, {DateTime.UtcNow});
             INSERT INTO generated_timetable_entries ("Id", "TenantId", "GeneratedTimetableId", "ClassGroupId", "SubjectId", "StaffMemberId", "DayOfWeek", "PeriodNumber", "StartTime", "EndTime", "CreatedAtUtc")
             VALUES ({entryId}, {fixture.TenantId}, {timetableId}, {fixture.ClassId}, {fixture.SubjectIds[0]}, {fixture.TeacherIds[0]}, 1, 1, TIME '08:00', TIME '09:00', {DateTime.UtcNow});
             """);
-        string[] tables = ["tenants", "campuses", "academic_sessions", "academic_terms", "academic_levels", "class_groups", "subjects", "class_subjects", "class_subject_requirements", "teaching_assignments", "staff_members", "students", "timetable_settings", "timetable_days", "generated_timetables", "generated_timetable_entries"];
+        string[] tables = ["tenants", "campuses", "academic_sessions", "academic_terms", "academic_levels", "class_groups", "subjects", "class_subjects", "class_subject_requirements", "teaching_assignments", "staff_members", "students", "student_enrollments", "academic_assessments", "academic_assessment_scores", "audit_logs", "timetable_settings", "timetable_days", "generated_timetables", "generated_timetable_entries"];
         async Task<string> Snapshot(string table)
         {
             await db.Database.OpenConnectionAsync();
@@ -179,6 +206,7 @@ public sealed class PostgresTimetableTests
                 "academic_terms" => "ARRAY['FirstHalfWeight','SecondHalfWeight','FinalExamWeight','FirstHalfDueDate','MidtermBreakStartDate','ResumeDate','MidtermReportDueDate','SecondHalfDueDate','FinalExamDueDate','FinalReportDueDate']",
                 "generated_timetables" => "ARRAY['VersionNumber','IsActive','ActivatedAtUtc','SupersededAtUtc']",
                 "generated_timetable_entries" => "ARRAY['ParallelSubjectGroupId','ParallelOccurrenceId']",
+                "academic_assessment_scores" => "ARRAY['IsVoided','VoidedAtUtc','VoidedByUserId','VoidReason']",
                 _ => "ARRAY[]::text[]"
             };
             command.CommandText = $"SELECT COALESCE(jsonb_agg(to_jsonb(t) - {excluded} ORDER BY t.\"Id\")::text, '[]') FROM {table} t";
@@ -192,6 +220,12 @@ public sealed class PostgresTimetableTests
             Assert.Equal(migration, (await db.Database.GetAppliedMigrationsAsync()).Last());
             foreach (var table in tables) Assert.Equal(before[table], await Snapshot(table));
         }
+        var preservedScore = await db.AcademicAssessmentScores.AsNoTracking().SingleAsync(x => x.Id == scoreId);
+        Assert.Equal(17m, preservedScore.RawScore);
+        Assert.False(preservedScore.IsVoided);
+        Assert.Equal(studentId, preservedScore.StudentId);
+        Assert.True(await db.StudentEnrollments.AnyAsync(x => x.Id == enrollmentId && x.StudentId == studentId && x.IsActive));
+        Assert.Equal(4, await db.AuditLogs.CountAsync(x => x.Id == teacherCommentId || x.Id == principalCommentId || x.Id == detailId || x.Id == gradeKeyId));
         var timetable = await db.GeneratedTimetables.SingleAsync();
         Assert.Equal(timetableId, timetable.Id);
         Assert.True(timetable.IsActive);
