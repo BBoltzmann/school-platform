@@ -72,6 +72,8 @@ type Report = {
   provisionalMidtermReady: boolean;
   problems: string[];
   canGenerateOfficial: boolean;
+  teacherComment?: string;
+  canEditComment?: boolean;
 };
 
 function scoreText(value: number | null, maximum: number) {
@@ -95,6 +97,7 @@ export function StudentReportPreview({
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [comment, setComment] = useState("");
   const [saving, setSaving] = useState(false);
   const [choices, setChoices] = useState<Record<string, string>>({});
 
@@ -110,6 +113,7 @@ export function StudentReportPreview({
       if (!response.ok) throw new Error(result.error ?? `Unable to load report (${response.status}).`);
       if (!signal.aborted) {
         setReport(result as Report);
+        setComment((result as Report).teacherComment ?? "");
         const selections: Record<string, string> = {};
         for (const group of (result as Report).parallelGroups ?? [])
           selections[group.groupId] = group.selectedSubjectId ?? "";
@@ -157,6 +161,23 @@ export function StudentReportPreview({
     finally { setSaving(false); }
   }
 
+  async function saveComment() {
+    if (!report) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/students/${encodeURIComponent(id)}/report-preview?academicTermId=${encodeURIComponent(report.academicTermId)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? "Unable to save teacher comment.");
+      await load(report.academicTermId, new AbortController().signal);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save teacher comment."); }
+    finally { setSaving(false); }
+  }
+
+  const pdfUrl = report ? `/api/reports/report-card?studentId=${encodeURIComponent(id)}&academicTermId=${encodeURIComponent(report.academicTermId)}` : "";
+  const classPdfUrl = report ? `/api/reports/report-card?classId=${encodeURIComponent(report.classGroupId)}&academicTermId=${encodeURIComponent(report.academicTermId)}` : "";
+
   return (
     <main className="space-y-6 print:space-y-2 print:text-black">
       <style>{`@media print { @page { size: A4 portrait; margin: 11mm; } body { background: white !important; } }`}</style>
@@ -191,6 +212,20 @@ export function StudentReportPreview({
       {loading && <p role="status" className="rounded-lg border p-4">Loading assessment scores…</p>}
       {error && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-800">{error}</div>}
       {report && !loading && <>
+        <section className="rounded-xl border p-4 print:hidden" aria-label="A4 report card">
+          <h2 className="font-semibold">A4 Report Card</h2>
+          <div className="mt-2 flex flex-wrap gap-4 text-sm underline">
+            <a href={pdfUrl} target="_blank" rel="noopener noreferrer">Preview or print A4 PDF</a>
+            <a href={`${pdfUrl}&download`}>Download student PDF</a>
+            {!pathname.includes("/teacher/") && <a href={classPdfUrl} target="_blank" rel="noopener noreferrer">Generate class PDF</a>}
+          </div>
+          {report.canEditComment && <div className="mt-4">
+            <label htmlFor="report-teacher-comment" className="block text-sm font-medium">Class Teacher’s Comment</label>
+            <textarea id="report-teacher-comment" className="my-2 block w-full rounded-md border p-2" rows={3}
+              maxLength={1200} value={comment} onChange={event => setComment(event.target.value)} />
+            <Button variant="outline" onClick={() => void saveComment()} disabled={saving}>Save teacher comment</Button>
+          </div>}
+        </section>
         <section className="rounded-xl border bg-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>

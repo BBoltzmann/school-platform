@@ -39,6 +39,12 @@ public static class SubjectOfferingHistory
         }
     }
 
+    public static Task<bool> HasSnapshotAsync(SchoolPlatformDbContext db, Guid tenantId, Guid classId, Guid termId, CancellationToken ct)
+    {
+        var key = Key(classId, termId);
+        return db.AuditLogs.AnyAsync(x => x.TenantId == tenantId && x.Action == DefaultsAction && x.EntityId == key, ct);
+    }
+
     public static async Task<Guid[]> ResolveDefaultsAsync(SchoolPlatformDbContext db, Guid tenantId,
         Guid classId, Guid sessionId, Guid termId, bool custom, CancellationToken ct)
     {

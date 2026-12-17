@@ -536,3 +536,39 @@ test("student subject overrides are isolated, revision checked, and protected", 
     expect((await teacher.request.post(path, { data: change })).status()).toBe(403);
   } finally { await teacherContext.close(); }
 });
+
+test("report cards persist scoped comments and serve individual and class A4 PDFs", async ({ page, browser }) => {
+  const { PDFDocument, PageSizes } = await import("pdf-lib");
+  await signIn(page, fixture.adminEmail, fixture.password, "admin");
+  const id = fixture.students.ada.id;
+  const term = fixture.termId;
+  const preview = `/api/students/${id}/report-preview?academicTermId=${term}`;
+  const note = "Synthetic report comment: demonstrates steady progress.";
+  expect((await page.request.put(preview, { data: { comment: note } })).status()).toBe(204);
+  const reportResponse = await page.request.get(preview);
+  expect(reportResponse.ok()).toBeTruthy();
+  const report = await reportResponse.json();
+  expect(report.teacherComment).toBe(note);
+  const other = await page.request.get(`/api/students/${fixture.students.ayo.id}/report-preview?academicTermId=${term}`);
+  expect(other.ok()).toBeTruthy();
+  expect((await other.json()).teacherComment).toBeNull();
+  const url = `/api/reports/report-card?studentId=${id}&academicTermId=${term}`;
+  for (const [route, disposition, count] of [[url,"inline",1], [`${url}&download`,"attachment",1],
+    [`/api/reports/report-card?classId=${report.classGroupId}&academicTermId=${term}`,"inline",2]] as const) {
+    const reply = await page.request.get(route);
+    expect(reply.ok(), await reply.text()).toBeTruthy();
+    expect(reply.headers()["content-type"]).toBe("application/pdf");
+    expect(reply.headers()["content-disposition"]).toContain(disposition);
+    const pdf = await PDFDocument.load(await reply.body());
+    expect(pdf.getPageCount()).toBe(count);
+    for (const p of pdf.getPages()) expect([p.getWidth(),p.getHeight()]).toEqual(PageSizes.A4);
+  }
+  const anonymous = await browser.newContext();
+  expect((await anonymous.request.get(`${baseURL}${url}`)).status()).toBe(401);
+  await anonymous.close();
+  const teacher = await browser.newContext();
+  const teacherPage = await teacher.newPage();
+  await signIn(teacherPage, fixture.teacherEmail, fixture.teacherPassword, "teacher");
+  expect((await teacherPage.request.put(preview, { data: { comment:"Unauthorized edit" } })).status()).toBe(403);
+  await teacher.close();
+});

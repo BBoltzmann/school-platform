@@ -1,3 +1,4 @@
+using SchoolPlatform.Domain.Audit;
 using Microsoft.EntityFrameworkCore;
 using SchoolPlatform.Application.Common.Security;
 using SchoolPlatform.Domain.Academics;
@@ -10,7 +11,29 @@ public static class StudentReportPreviewEndpoints
 {
     public static void MapStudentReportPreviewEndpoints(WebApplication app)
     {
-        app.MapGet("/api/students/{studentId:guid}/report-preview", async (
+        app.MapGet("/api/reports/classes/{classId:guid}/roster", async (Guid classId, Guid academicTermId,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+        {
+            if (!user.HasPermission("students.read")) return Results.Forbid();
+            var tid = tenant.TenantId;
+            if (!await db.ClassGroups.AnyAsync(x => x.TenantId == tid && x.Id == classId, ct)) return Results.NotFound();
+            var term = await db.AcademicTerms.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tid && x.Id == academicTermId && x.IsActive, ct);
+            if (term is null) return Results.NotFound();
+            var enrollments = await db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tid && x.Student.TenantId == tid &&
+                x.AcademicSessionId == term.AcademicSessionId).OrderBy(x => x.Student.LastName).ThenBy(x => x.Student.FirstName)
+                .ThenBy(x => x.Student.AdmissionNumber).Select(x => new { x.StudentId, x.ClassGroupId, x.EnrollmentDate, x.IsActive }).ToListAsync(ct);
+            var ids = new List<Guid>();
+            foreach (var row in enrollments)
+            {
+                var archived = await SubjectOfferingHistory.ResolvePlacementAsync(db, tid, row.StudentId, term.AcademicSessionId, term.EndDate, ct);
+                if (archived?.ClassId == classId || (archived is null && row.ClassGroupId == classId && row.EnrollmentDate <= term.EndDate && row.IsActive))
+                    ids.Add(row.StudentId);
+            }
+            return Results.Ok(ids.Distinct().ToArray());
+        }).RequireAuthorization();
+
+        app.MapMethods("/api/students/{studentId:guid}/report-preview", ["GET", "PUT"], async (
+            HttpRequest request,
             Guid studentId,
             Guid? academicTermId,
             SchoolPlatformDbContext database,
@@ -106,7 +129,7 @@ public static class StudentReportPreviewEndpoints
                 .Where(x => x.TenantId == tenantId &&
                     x.AcademicSessionId == enrollment.AcademicSessionId && x.IsActive)
                 .OrderBy(x => x.SortOrder)
-                .Select(x => new { x.Id, x.Name, x.SortOrder })
+                .Select(x => new { x.Id, x.Name, x.SortOrder, x.StartDate, x.EndDate, x.ResumeDate })
                 .ToListAsync(cancellationToken);
 
             var chosen = academicTermId.HasValue
@@ -115,6 +138,28 @@ public static class StudentReportPreviewEndpoints
 
             if (chosen is null)
                 return Results.BadRequest(new { error = "Selected term is not in this student's enrolled session." });
+
+            var commentScope = $"report.teacher_comment:{chosen.Id:N}:{enrollment.ClassGroupId:N}";
+            var canEditComment = currentUser.HasPermission("students.update");
+            if (HttpMethods.IsPut(request.Method))
+            {
+                if (!canEditComment || !academicTermId.HasValue) return Results.Forbid();
+                CommentInput? input;
+                try { input = await request.ReadFromJsonAsync<CommentInput>(cancellationToken); }
+                catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+                if (input?.Comment is null || input.Comment.Length > 1200 || input.Comment.Count(c => c == '\n') > 8)
+                    return Results.BadRequest(new { error = "Use at most 1200 characters and eight line breaks." });
+                database.AuditLogs.Add(new AuditLog(tenantId, currentUser.UserId, commentScope, "StudentReport", studentId,
+                    newValuesJson: System.Text.Json.JsonSerializer.Serialize(input.Comment.Trim())));
+                await database.SaveChangesAsync(cancellationToken);
+                return Results.NoContent();
+            }
+            var commentJson = await database.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId &&
+                x.Action == commentScope && x.EntityId == studentId).OrderByDescending(x => x.CreatedAtUtc)
+                .ThenByDescending(x => x.Id).Select(x => x.NewValuesJson).FirstOrDefaultAsync(cancellationToken);
+            var teacherComment = commentJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<string>(commentJson);
+            var historyUnconfirmed = chosen.EndDate < DateOnly.FromDateTime(DateTime.UtcNow) &&
+                !await SubjectOfferingHistory.HasSnapshotAsync(database, tenantId, enrollment.ClassGroupId, chosen.Id, cancellationToken);
 
             var classInfo = await database.ClassGroups.AsNoTracking()
                 .Where(x => x.TenantId == tenantId && x.Id == enrollment.ClassGroupId)
@@ -389,6 +434,12 @@ public static class StudentReportPreviewEndpoints
                 enrollment.IsActive,
                 academicTermId = chosen.Id,
                 academicTermName = chosen.Name,
+                teacherComment,
+                canEditComment,
+                historyUnconfirmed,
+                nextTermBegins = terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.ResumeDate ??
+                    terms.FirstOrDefault(x => x.SortOrder > chosen.SortOrder)?.StartDate,
+                previousTermId = terms.LastOrDefault(x => x.SortOrder < chosen.SortOrder)?.Id,
                 terms,
                 subjects,
                 totalSubjects = subjects.Length,
@@ -425,6 +476,8 @@ public static class StudentReportPreviewEndpoints
             });
         }).RequireAuthorization();
     }
+
+    private sealed record CommentInput(string? Comment);
 
     private static string Grade(decimal percent) => percent >= 70m ? "A" :
         percent >= 60m ? "B" : percent >= 50m ? "C" : percent >= 40m ? "D" : "F";

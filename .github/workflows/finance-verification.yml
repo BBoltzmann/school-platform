@@ -65,6 +65,18 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend/web
         run: npm ci
+      - name: Frontend tests, PDF pagination, and TypeScript
+        working-directory: frontend/web
+        env:
+          REPORT_SAMPLE_DIR: report-samples
+        run: |
+          npm test
+          npx tsc --noEmit
+      - name: Upload sample report PDFs
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-a4-report-cards
+          path: frontend/web/report-samples/*.pdf
       - name: Production frontend build
         working-directory: frontend/web
         run: npm run build
