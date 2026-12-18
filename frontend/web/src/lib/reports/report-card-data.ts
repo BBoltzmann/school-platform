@@ -71,13 +71,21 @@ export function toReportCard(report: Preview, previous?: Preview): Card {
   const resultsIncomplete = report.historyUnconfirmed || Boolean(report.hasUnresolvedElectives) || Boolean(report.unmatchedRecordedSubjects?.length) || invalidMarks;
   // The cumulative total must equal the values printed in the Total column.
   // Each subject total is displayed to two decimal places, half up.
+  // Summary figures are derived immediately from every displayed Total entry
+  // (subjects with a recorded percent). resultsIncomplete only drives the
+  // review warning and provisional (*) markers; it must not blank Cumulative
+  // score, Percentage, Mark obtainable/obtained or Overall grade. Subjects
+  // with no recorded marks (percent null, including invalid) contribute
+  // nothing and are excluded from obtainable. Previous-term values are
+  // display-only and never enter these sums. History-unconfirmed reports
+  // have no subjects, so their summaries correctly stay blank.
   const recorded = subjects.filter(s=>s.percent !== null);
   const rawObtainable = new D(recorded.length).times(100);
   const rawObtained = recorded.reduce((sum,s)=>sum.plus(s.percent!),new D(0));
-  const obtainable = !resultsIncomplete && rawObtainable.gt(0) ? rawObtainable.toNumber() : null;
+  const obtainable = rawObtainable.gt(0) ? rawObtainable.toNumber() : null;
   const obtained = obtainable != null ? rawObtained.toNumber() : null;
   const percentage = obtainable != null ? rounded(rawObtained.times(100).div(rawObtainable)) : null;
-  const partial = subjects.some(s=>s.partial);
+  const partial = subjects.some(s=>s.partial) || resultsIncomplete;
   const overallGrade = percentage == null ? null : bands.find(b => percentage >= b.minimum)?.grade ?? null;
   return {
     ...report, showPreviousTerm,

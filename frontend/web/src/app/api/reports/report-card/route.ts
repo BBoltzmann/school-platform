@@ -9,6 +9,19 @@ const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 const error = (message: string, status: number) => Response.json({error:message}, {status,headers});
 
+// Reject malformed or duplicate rosters rather than inflating class counts or
+// generating duplicate report pages. Failed optional rosters remain unavailable.
+async function readRoster(response: Response): Promise<string[] | null> {
+  try {
+    const value: unknown = await response.json();
+    if (!Array.isArray(value) || !value.every(id => typeof id === "string" && guid.test(id))) return null;
+    const ids = value.map(id => id.toLowerCase());
+    return new Set(ids).size === ids.length ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(request: Request) {
   const session = await getSessionContext();
   if (!session) return error("Sign in to view reports.",401);
@@ -21,7 +34,9 @@ export async function GET(request: Request) {
   if (classId) {
     const roster = await authenticatedBackendFetch(`/api/reports/classes/${classId}/roster?academicTermId=${term}`);
     if (!roster?.ok) return error("Unable to access class roster.",roster?.status ?? 401);
-    ids = await roster.json();
+    const exportIds = await readRoster(roster);
+    if (!exportIds) return error("Invalid class roster. Refresh and try again.",502);
+    ids = exportIds;
     if (!ids.length) return error("No students found for this class and term.",404);
   }
   const previews: Preview[] = [];
@@ -35,18 +50,13 @@ export async function GET(request: Request) {
     previews.push(report);
   }
   const targetClass = previews[0].classGroupId;
-  // The regular export roster deliberately preserves historical records.  A
-  // separate endpoint supplies current active status for count and ranking.
-  let cohortIds: string[] | null = null;
-  if (session.permissions.includes("students.read")) {
-    const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/active-roster?academicTermId=${term}`);
-    if (roster?.ok) cohortIds = await roster.json();
-  }
-  // Ranking includes suspended pupils, but the class population stays active-only.
+  // Historical exports retain all statuses. Class count and position share
+  // the Active + Suspended roster; other statuses do not count. Use one read
+  // so the two population figures cannot disagree between roster requests.
   let rankingIds: string[] | null = null;
   if (session.permissions.includes("students.read")) {
     const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/ranking-roster?academicTermId=${term}`);
-    if (roster?.ok) rankingIds = await roster.json();
+    if (roster?.ok) rankingIds = await readRoster(roster);
   }
   const eligibleIds = new Set(rankingIds ?? []);
   const eligibleStatus = (status: unknown) => typeof status === "string" && ["active", "suspended"].includes(status.trim().toLowerCase());
@@ -65,7 +75,9 @@ export async function GET(request: Request) {
     }
   }
   const cohortCards = cohort.map(report=>({studentId:report.studentId, ...toReportCard(report)}));
-  if (cohortCards.some(card=>card.resultsIncomplete)) cohortComplete = false;
+  // Subject-selection warnings must not suppress positions derived from the
+  // displayed totals. Keep blocking unsafe data or unavailable history.
+  if (cohortCards.some(card=>card.invalidMarks || card.historicalMembershipUnconfirmed)) cohortComplete = false;
   const positions = cohortComplete ? reportPositions(cohortCards) : new Map<string, number | null>();
   // Separate reads are not transactional, so every published position is provisional.
   const positionProvisional = cohortComplete;
@@ -76,7 +88,7 @@ export async function GET(request: Request) {
     const previousReport = previous?.ok ? await previous.json() : undefined;
     if (previousReport && !isCompatibleReportPreview(previousReport)) return error(REPORT_API_MISMATCH,503);
     cards.push({...toReportCard(report, previousReport),
-      classCount:cohortIds?.length, rankingCount:rankingIds?.length, positionInClass:positions.get(report.studentId) ?? null,
+      classCount:rankingIds?.length, rankingCount:rankingIds?.length, positionInClass:positions.get(report.studentId) ?? null,
       positionProvisional: positionProvisional && positions.get(report.studentId) != null});
   }
   const pdf = await renderReportCards(cards, { logoDataUrl:session.tenantBranding.logoDataUrl,
