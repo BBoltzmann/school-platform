@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 
-type Preview = {revision:string;bill:{studentName:string;termName:string;totalCharges:number;appliedPayments:number;outstandingBalance:number;creditBalance:number;lines:{description:string;amount:number}[]}};
+type Preview = {revision:string;bill:{studentName:string;termName:string;totalCharges:number;appliedPayments:number;discounts:number;debitAdjustments:number;creditAdjustments:number;outstandingBalance:number;creditBalance:number;lines:{description:string;amount:number}[]}};
 const money = new Intl.NumberFormat("en-NG",{style:"currency",currency:"NGN"});
 export function StudentBill({studentId,termId,canIssue}:{studentId:string;termId:string;canIssue:boolean}) {
   const [preview,setPreview]=useState<Preview|null>(null);
@@ -44,8 +44,10 @@ export function StudentBill({studentId,termId,canIssue}:{studentId:string;termId
     {preview && <div className="space-y-2 text-sm">
       <p>{preview.bill.studentName} · {preview.bill.termName}</p>
       <ul>{preview.bill.lines.map((line,index)=><li key={index}>{line.description}: {money.format(line.amount)}</li>)}</ul>
-      <p>Charges: {money.format(preview.bill.totalCharges)} · Payments applied: {money.format(preview.bill.appliedPayments)}</p>
-      <p>Outstanding: {money.format(preview.bill.outstandingBalance)} · Credit: {money.format(preview.bill.creditBalance)}</p>
+      <p>Current-term charges: {money.format(preview.bill.totalCharges)} · Discounts: {money.format(preview.bill.discounts)}</p>
+      <p>Debit adjustments (including carried balances): {money.format(preview.bill.debitAdjustments)} · Credit adjustments: {money.format(preview.bill.creditAdjustments)}</p>
+      <p>Net bill before payments: {money.format(preview.bill.totalCharges - preview.bill.discounts + preview.bill.debitAdjustments - preview.bill.creditAdjustments)}</p>
+      <p>Payments applied: {money.format(preview.bill.appliedPayments)} · Outstanding: {money.format(preview.bill.outstandingBalance)} · Credit: {money.format(preview.bill.creditBalance)}</p>
       {canIssue && !issued && <button type="button" className="underline" disabled={busy} onClick={()=>void run(true)}>Confirm bill</button>}
     </div>}
     {issued && <p className="flex flex-wrap gap-3 text-sm"><span>{issued.reference}</span>

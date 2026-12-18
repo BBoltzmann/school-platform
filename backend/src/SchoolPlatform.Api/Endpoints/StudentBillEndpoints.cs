@@ -76,10 +76,54 @@ public static class StudentBillEndpoints
         var account = await fees.GetStudentAccountAsync(studentId, termId, ct);
         var termName = await db.AcademicTerms.Where(x => x.TenantId == tenantId && x.Id == termId)
             .Select(x => x.AcademicSession.Name + " / " + x.Name).SingleAsync(ct);
+        var adjustments = (account.Adjustments ?? Array.Empty<StudentFeeAdjustmentResult>())
+            .Where(x => !x.IsReversed).OrderBy(x => x.CreatedAtUtc).ToArray();
+        var carryAdjustmentIds = adjustments.Where(x => x.Type.StartsWith("CarryForward", StringComparison.Ordinal))
+            .Select(x => x.Id).ToArray();
+        var carryPeriods = await (from adjustment in db.StudentFeeAdjustments.AsNoTracking()
+            join entry in db.CarryForwardEntries.AsNoTracking()
+                on adjustment.CarryForwardEntryId equals (Guid?)entry.Id
+            where adjustment.TenantId == tenantId && adjustment.StudentId == studentId &&
+                carryAdjustmentIds.Contains(adjustment.Id) && entry.TenantId == tenantId && entry.StudentId == studentId
+            select new { adjustment.Id, entry.SourceSessionId, entry.SourceTermId, entry.TargetSessionId, entry.TargetTermId })
+            .ToListAsync(ct);
+        var sessionIds = carryPeriods.SelectMany(x => new[] { x.SourceSessionId, x.TargetSessionId }).Distinct().ToArray();
+        var sessionNames = sessionIds.Length == 0 ? new Dictionary<Guid, string>() : await db.AcademicSessions.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && sessionIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        var termIds = carryPeriods.SelectMany(x => new[] { x.SourceTermId, x.TargetTermId })
+            .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
+        var carryTermNames = termIds.Length == 0 ? new Dictionary<Guid, string>() : await db.AcademicTerms.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && termIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        var carryPeriodByAdjustmentId = carryPeriods.ToDictionary(x => x.Id, x => x);
+        string PeriodName(Guid sessionId, Guid? academicTermId)
+        {
+            var name = sessionNames.GetValueOrDefault(sessionId) ?? "Previous session";
+            return academicTermId.HasValue && carryTermNames.TryGetValue(academicTermId.Value, out var term)
+                ? $"{name} / {term}" : name;
+        }
+        var lines = account.Charges.OrderBy(x => x.Id)
+            .Select(x => new BillLine(x.Description, x.Amount))
+            .Concat(adjustments.Select(x =>
+            {
+                var isCarryForward = x.Type.StartsWith("CarryForward", StringComparison.Ordinal);
+                var category = isCarryForward ? "Carry-forward"
+                    : x.Type.StartsWith("Opening", StringComparison.Ordinal) ? "Opening balance"
+                    : x.Type.StartsWith("Manual", StringComparison.Ordinal) ? "Manual adjustment"
+                    : "Adjustment";
+                var kind = x.Type.EndsWith("Credit", StringComparison.Ordinal) ? "credit" : "debit";
+                var period = carryPeriodByAdjustmentId.TryGetValue(x.Id, out var carry)
+                    ? x.Type.Contains("TransferOut", StringComparison.Ordinal)
+                        ? $" - Transferred to {PeriodName(carry.TargetSessionId, carry.TargetTermId)}"
+                        : $" - From {PeriodName(carry.SourceSessionId, carry.SourceTermId)}"
+                    : string.Empty;
+                return new BillLine($"{category} {kind}{period} — {x.Description}", x.Amount);
+            }))
+            .ToArray();
         var bill = new BillSnapshot(account.StudentName, account.AdmissionNumber, termId, termName, account.TotalCharges,
             account.AppliedPayments, account.Discounts, account.DebitAdjustments, account.CreditAdjustments,
-            account.OutstandingBalance, account.CreditBalance,
-            account.Charges.OrderBy(x => x.Id).Select(x => new BillLine(x.Description, x.Amount)).ToArray());
+            account.OutstandingBalance, account.CreditBalance, lines);
         return new BillPreview(Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(bill))), bill);
     }
     private sealed record Confirm(Guid AcademicTermId, string Revision);
