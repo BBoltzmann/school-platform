@@ -7,7 +7,7 @@ import { toReportCard } from '../src/lib/reports/report-card-data.ts';
 
 const record = { studentName:'Synthetic Alexandra Chidinma Oluwaseun Ijeoma Adeyemi-Okonkwo', admissionNumber:'SYN-001',
   className:'SS1', sessionName:'2026/2027', academicTermName:'Second Term', studentId:'one', academicTermId:'two',
-  previousTermId:'one', historyUnconfirmed:false };
+  previousTermId:'one', academicTermSortOrder:2, historyUnconfirmed:false };
 const subject = (subjectId,subjectName) => ({subjectId,subjectName,assessments:[
   {type:'Test',rawScore:17,maximumScore:20,weightPercentage:40},
   {type:'Exam',rawScore:45,maximumScore:60,weightPercentage:60},
@@ -151,7 +151,7 @@ test('individual and bulk report pages do not contain the removed policy heading
 
 test('previous-term column appears only after first term', async () => {
   const { inflateSync } = await import('node:zlib');
-  for (const [sortOrder, visible] of [[1,false],[2,true],[3,true]]) {
+  for (const [sortOrder, visible] of [[1,false],[2,true],[3,true],[4,false]]) {
     const card = toReportCard({...regular,academicTermSortOrder:sortOrder});
     assert.equal(card.showPreviousTerm,visible);
     const raw = Buffer.from(await renderReportCards([card])).toString('latin1');
@@ -316,4 +316,30 @@ test('previous-term partial scores are also shown provisionally without fabricat
   assert.equal(previousResult.previous,30);
   assert.equal(previousResult.previousPartial,true);
   assert.equal(previous.subjects[0].assessments[1].rawScore,null);
+});
+
+
+test('cumulative score uses every displayed subject total, excluding missing and prior-term values', async () => {
+  const { reportPositions } = await import('../src/lib/reports/report-ranking.ts');
+  const makeSubject = (id, score) => ({subjectId:id, subjectName:`Subject ${id}`, assessments:[
+    {type:'Exam',rawScore:score,maximumScore:100,weightPercentage:100}]});
+  const report = {...record, academicTermSortOrder:2,
+    gradeBands:[{minimum:50,grade:'A',description:'Example'},{minimum:0,grade:'F',description:'Example'}],
+    subjects:[makeSubject('a',74.995),makeSubject('b',74.995),makeSubject('c',0),makeSubject('d',null)]};
+  const previous = {...report, academicTermId:'one', subjects:[makeSubject('a',100),makeSubject('b',100)]};
+  const card = toReportCard(report, previous);
+  assert.deepEqual(card.subjects.map(s=>s.percent),[75,75,0,null]);
+  assert.equal(card.obtained,150);
+  assert.equal(card.obtainable,300);
+  assert.equal(card.percentage,50);
+  assert.equal(card.overallGrade,'A');
+  assert.equal(card.subjects[0].previous,100);
+  assert.equal(reportPositions([{studentId:'a',percentage:card.percentage},{studentId:'b',percentage:49.99}]).get('a'),1);
+  const first = toReportCard({...report,academicTermSortOrder:1},previous);
+  assert.equal(first.showPreviousTerm,false);
+  assert.equal(first.subjects[0].previous,undefined);
+  assert.equal(first.obtained,150);
+  const third = toReportCard({...report,academicTermSortOrder:3},previous);
+  assert.equal(third.showPreviousTerm,true);
+  assert.equal(third.obtained,150);
 });

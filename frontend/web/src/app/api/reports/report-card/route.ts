@@ -71,7 +71,8 @@ export async function GET(request: Request) {
   const positionProvisional = cohortComplete;
   const cards = [];
   for (const report of previews) {
-    const previous = report.previousTermId ? await fetchReport(report.studentId,report.previousTermId) : null;
+    const hasPreviousColumn = report.academicTermSortOrder === 2 || report.academicTermSortOrder === 3;
+    const previous = hasPreviousColumn && report.previousTermId ? await fetchReport(report.studentId,report.previousTermId) : null;
     const previousReport = previous?.ok ? await previous.json() : undefined;
     if (previousReport && !isCompatibleReportPreview(previousReport)) return error(REPORT_API_MISMATCH,503);
     cards.push({...toReportCard(report, previousReport),
