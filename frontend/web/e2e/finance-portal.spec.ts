@@ -1008,8 +1008,8 @@ async function verifyFullFictionalReport(page: import("@playwright/test").Page, 
   for (const value of ["824", "1,100", "74.91%", "B2*", "34", "F9*", "1 out of 3*"])
     expect(printedValues).toContain(value);
   const countIndex = printedValues.indexOf("No. in class");
-  expect(printedValues[countIndex + 1]).toBe("2");
-  expect(text).toContain("Position includes Active and Suspended students; class count is Active only.");
+  expect(printedValues[countIndex + 1]).toBe("3");
+  expect(text).toContain("Class count and position include Active and Suspended students only.");
   const classReply = await page.request.get(`/api/reports/report-card?classId=${classroom.id}&academicTermId=${fixture.termId}`);
   expect(classReply.ok(), await classReply.text()).toBeTruthy();
   expect((await PDFDocument.load(await classReply.body())).getPageCount()).toBe(6);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { PDFDocument, PageSizes } from 'pdf-lib';
-import { renderReportCards, reportIdentity } from '../src/lib/reports/report-card.ts';
+import { renderReportCards, reportIdentity, reportCalculationNote } from '../src/lib/reports/report-card.ts';
 import { toReportCard } from '../src/lib/reports/report-card-data.ts';
 
 const record = { studentName:'Synthetic Alexandra Chidinma Oluwaseun Ijeoma Adeyemi-Okonkwo', admissionNumber:'SYN-001',
@@ -97,12 +97,19 @@ test('PDF contains independent teacher and principal comments in that order', as
   assert.ok(text.indexOf('Teacher observation alpha') < text.indexOf('Principal observation beta'));
 });
 
-test('overall grade follows the configured scale only for complete, confirmed results',()=>{
+test('overall grade follows the displayed percentage, with review flags marked provisional',()=>{
   const gradeBands = [{minimum:70,grade:'A1',description:'Excellent'},{minimum:0,grade:'F9',description:'Example only'}];
   const report = {...record, gradeBands, subjects:[subject('a','Mathematics')]};
   assert.equal(toReportCard(report).overallGrade, 'A1');
-  assert.equal(toReportCard({...report,hasUnresolvedElectives:true}).overallGrade, null);
-  assert.equal(toReportCard({...report,unmatchedRecordedSubjects:[{}]}).overallGrade, null);
+  for (const flags of [{hasUnresolvedElectives:true}, {unmatchedRecordedSubjects:[{}]}]) {
+    const card = toReportCard({...report,...flags});
+    assert.equal(card.overallGrade, 'A1');
+    assert.equal(card.obtained, 79);
+    assert.equal(card.obtainable, 100);
+    assert.equal(card.percentage, 79);
+    assert.equal(card.resultsIncomplete, true);
+    assert.equal(card.partial, true);
+  }
   report.subjects[0].assessments[1].rawScore = null;
   assert.equal(toReportCard(report).overallGrade, 'F9');
   assert.equal(toReportCard(report).partial, true);
@@ -123,15 +130,17 @@ test('PDF uses supplied school contacts and places position below class count', 
   assert.ok(text.indexOf('Position in class') < text.indexOf('Subjects offered'));
 });
 
-test('position denominator uses ranking population, not active-only class count', async () => {
+test('PDF class count and position describe the Active plus Suspended population', async () => {
   const { inflateSync } = await import('node:zlib');
-  const bytes = await renderReportCards([{...toReportCard(regular), classCount:2, rankingCount:3, positionInClass:3, positionProvisional:true}]);
+  const bytes = await renderReportCards([{...toReportCard(regular), classCount:3, rankingCount:3, positionInClass:3, positionProvisional:true}]);
   const raw = Buffer.from(bytes).toString('latin1');
   const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
     try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
   }).join('\n');
   const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1')).join('\n');
   assert.ok(text.includes('3 out of 3*'));
+  assert.ok(text.includes('Class count and position include Active and Suspended students only.'));
+  assert.ok(!text.includes('class count is Active only'));
 });
 
 test('individual and bulk report pages do not contain the removed policy heading', async () => {
@@ -342,4 +351,54 @@ test('cumulative score uses every displayed subject total, excluding missing and
   const third = toReportCard({...report,academicTermSortOrder:3},previous);
   assert.equal(third.showPreviousTerm,true);
   assert.equal(third.obtained,150);
+});
+
+test('reported eleven-subject totals produce a provisional summary despite selection warnings', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const totals = [68,78,49,54,78,72,50.5,48,72,65,60];
+  const report = {...record, academicTermSortOrder:1, hasUnresolvedElectives:true,
+    unmatchedRecordedSubjects:[{subjectName:'Needs review'}],
+    gradeBands:[{minimum:65,grade:'B3',description:'Good'},{minimum:60,grade:'C4',description:'Credit'},{minimum:0,grade:'F9',description:'Fail'}],
+    subjects:totals.map((rawScore,i)=>({subjectId:String(i),subjectName:`Subject ${i+1}`,
+      assessments:[{type:'Exam',rawScore,maximumScore:100,weightPercentage:100}]}))};
+  const card = toReportCard(report, {...report,academicTermId:report.previousTermId});
+  assert.equal(card.obtained,694.5);
+  assert.equal(card.obtainable,1100);
+  assert.equal(card.percentage,63.14);
+  assert.equal(card.overallGrade,'C4');
+  assert.equal(card.partial,true);
+  assert.equal(card.showPreviousTerm,false);
+  assert.ok(card.subjects.every(s=>s.previous === undefined));
+  const raw = Buffer.from(await renderReportCards([card])).toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
+    try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
+  }).join('\n');
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1'));
+  assert.equal(text.filter(t=>t==='694.5').length,2);
+  for (const value of ['1,100','63.14','63.14%','C4*']) assert.ok(text.includes(value),value);
+  // A subsequent generation must use newly saved scores, not stale summaries.
+  report.subjects[0].assessments[0].rawScore = 79;
+  assert.equal(toReportCard(report).obtained,705.5);
+  assert.equal(toReportCard(report).percentage,64.14);
+});
+
+
+test('calculation notes explain review flags without hiding valid totals',()=>{
+  const card = toReportCard(regular);
+  assert.match(reportCalculationNote({...card,resultsIncomplete:true}),/review subject selections or unmatched scores/);
+  assert.match(reportCalculationNote({...card,invalidMarks:true}),/exclude invalid marks/);
+  assert.match(reportCalculationNote({...card,historicalMembershipUnconfirmed:true}),/Totals and grades are unavailable/);
+  assert.match(reportCalculationNote({...card,partial:true}),/recorded marks only/);
+  assert.match(reportCalculationNote(card),/Any alteration/);
+});
+
+test('PDF does not show a previous-term column unless explicitly enabled',async()=>{
+  const { inflateSync } = await import('node:zlib');
+  const card = {...toReportCard(regular),showPreviousTerm:undefined};
+  const raw = Buffer.from(await renderReportCards([card])).toString('latin1');
+  const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].flatMap(m=>{
+    try { return [inflateSync(Buffer.from(m[1],'latin1')).toString('latin1')]; } catch { return []; }
+  }).join('\n');
+  const text = [...streams.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map(m=>Buffer.from(m[1],'hex').toString('latin1'));
+  assert.ok(!text.includes('Previous'));
 });

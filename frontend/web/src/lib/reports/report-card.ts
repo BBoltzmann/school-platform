@@ -12,6 +12,19 @@ export type Card = {
   historicalMembershipUnconfirmed?: boolean; resultsIncomplete?: boolean;
 };
 
+// Keep the reason visible rather than presenting a provisional grade as final.
+export function reportCalculationNote(card: Card): string {
+  if (card.historicalMembershipUnconfirmed)
+    return "Historical subject membership is unconfirmed. Totals and grades are unavailable.";
+  if (card.invalidMarks)
+    return "* Provisional totals exclude invalid marks. Review marks or assessment weights.";
+  if (card.resultsIncomplete)
+    return "* Provisional: review subject selections or unmatched scores. Position may change.";
+  if (card.partial || card.positionProvisional || card.subjects.some(s=>s.previousPartial))
+    return "* Provisional: based on recorded marks only. Position may change.";
+  return "NOTE: Any alteration on this result renders it invalid";
+}
+
 // The school-provided contacts are a fallback only for Antioch's own report.
 // Saved tenant branding always takes precedence; no other tenant inherits them.
 export function reportIdentity(identity: { schoolName?: string; locality?: string; address?: string | null; phone?: string | null; email?: string | null; logoDataUrl?: string | null }) {
@@ -68,7 +81,7 @@ export async function renderReportCards(cards: Card[], rawIdentity: { schoolName
       text(a,left+5,y+2,105,9,bold,red); text(b,left+113,y+2,split-left-118,10,bold);
       text(c,split+5,y+2,112,9,bold,red); text(d,split+119,y+2,right-split-124,10);
     });
-    const hasPrevious = card.showPreviousTerm ?? true;
+    const hasPrevious = card.showPreviousTerm === true;
     const cols = hasPrevious ? [129, 60, 47, 43, 56, 63] : [145, 70, 55, 60, 68];
     const tableWidth = cols.reduce((a,b)=>a+b,0), side = left+tableWidth+9;
     const row = (values: unknown[], y: number, h: number, header = false, alternate = false) => {
@@ -161,9 +174,9 @@ export async function renderReportCards(cards: Card[], rawIdentity: { schoolName
     rule(left+11,781,left+185); rule(right-205,781,right-13);
     text("Class Teacher’s Signature",left+11,786,174,10,bold,dark,true);
     text("Principal’s Signature & Stamp",right-205,786,192,10,bold,dark,true);
-    if (card.rankingCount != null && card.classCount != null && card.rankingCount !== card.classCount)
-      text("Position includes Active and Suspended students; class count is Active only.",left,800,right-left,8,italic,dark,true);
-    text(card.invalidMarks ? "Review invalid marks or assessment weights before calculating totals." : card.partial || card.positionProvisional || card.subjects.some(s=>s.previousPartial) ? "* Provisional: based on recorded marks only. Position may change." : "NOTE: Any alteration on this result renders it invalid",left,813,right-left,10,italic,red,true);
+    if (card.classCount != null)
+      text("Class count and position include Active and Suspended students only.",left,800,right-left,8,italic,dark,true);
+    text(reportCalculationNote(card),left,813,right-left,10,italic,red,true);
   }
   return pdf.save();
 }
