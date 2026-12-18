@@ -42,35 +42,41 @@ export async function GET(request: Request) {
     const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/active-roster?academicTermId=${term}`);
     if (roster?.ok) cohortIds = await roster.json();
   }
-  const activeIds = new Set(cohortIds ?? []);
-  const cohort = previews.filter(p => activeIds.has(p.studentId));
-  let cohortComplete = cohortIds !== null && activeIds.size === cohortIds.length;
-  if (cohortComplete && cohort.some(p => typeof p.status !== "string" || p.status.trim().toLowerCase() !== "active")) cohortComplete = false;
-  if (cohortComplete && cohortIds) {
+  // Ranking includes suspended pupils, but the class population stays active-only.
+  let rankingIds: string[] | null = null;
+  if (session.permissions.includes("students.read")) {
+    const roster = await authenticatedBackendFetch(`/api/reports/classes/${targetClass}/ranking-roster?academicTermId=${term}`);
+    if (roster?.ok) rankingIds = await roster.json();
+  }
+  const eligibleIds = new Set(rankingIds ?? []);
+  const eligibleStatus = (status: unknown) => typeof status === "string" && ["active", "suspended"].includes(status.trim().toLowerCase());
+  const cohort = previews.filter(p => eligibleIds.has(p.studentId));
+  let cohortComplete = rankingIds !== null && eligibleIds.size === rankingIds.length;
+  if (cohortComplete && cohort.some(p => !eligibleStatus(p.status))) cohortComplete = false;
+  if (cohortComplete && rankingIds) {
     const loaded = new Set(cohort.map(p=>p.studentId));
-    for (const id of cohortIds.filter(id=>!loaded.has(id))) {
+    for (const id of rankingIds.filter(id=>!loaded.has(id))) {
       const response = await fetchReport(id,term);
       if (!response?.ok) { cohortComplete = false; break; }
       const peer: Preview = await response.json();
       if (!isCompatibleReportPreview(peer) || peer.studentId !== id || peer.academicTermId !== term ||
-          peer.classGroupId !== targetClass || typeof peer.status !== "string" || peer.status.trim().toLowerCase() !== "active") { cohortComplete = false; break; }
+          peer.classGroupId !== targetClass || !eligibleStatus(peer.status)) { cohortComplete = false; break; }
       cohort.push(peer);
     }
   }
   const cohortCards = cohort.map(report=>({studentId:report.studentId, ...toReportCard(report)}));
-  // Never rank an incomplete or ambiguous cohort as though it were definitive.
   if (cohortCards.some(card=>card.resultsIncomplete)) cohortComplete = false;
   const positions = cohortComplete ? reportPositions(cohortCards) : new Map<string, number | null>();
-  // Reports are read individually, not in one database snapshot. Even when all
-  // marks are present a simultaneous edit can change the order; label it provisional.
+  // Separate reads are not transactional, so every published position is provisional.
   const positionProvisional = cohortComplete;
   const cards = [];
   for (const report of previews) {
-    const previous = report.previousTermId ? await fetchReport(report.studentId,report.previousTermId) : null;
+    const hasPreviousColumn = report.academicTermSortOrder === 2 || report.academicTermSortOrder === 3;
+    const previous = hasPreviousColumn && report.previousTermId ? await fetchReport(report.studentId,report.previousTermId) : null;
     const previousReport = previous?.ok ? await previous.json() : undefined;
     if (previousReport && !isCompatibleReportPreview(previousReport)) return error(REPORT_API_MISMATCH,503);
     cards.push({...toReportCard(report, previousReport),
-      classCount:cohortIds?.length, positionInClass:positions.get(report.studentId) ?? null,
+      classCount:cohortIds?.length, rankingCount:rankingIds?.length, positionInClass:positions.get(report.studentId) ?? null,
       positionProvisional: positionProvisional && positions.get(report.studentId) != null});
   }
   const pdf = await renderReportCards(cards, { logoDataUrl:session.tenantBranding.logoDataUrl,

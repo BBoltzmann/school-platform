@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, PageSizes } from "pdf-lib";
 
 export type Card = {
   studentName: string; admissionNumber: string; className: string; sessionName: string;
-  academicTermName: string; nextTermBegins?: string; termEnds?: string; classCount?: number; positionInClass?: number | null;
+  academicTermName: string; nextTermBegins?: string; termEnds?: string; classCount?: number; rankingCount?: number; positionInClass?: number | null;
   overallGrade?: string | null; teacherComment?: string; principalComment?: string; showPreviousTerm?: boolean;
   obtained?: number | null; obtainable?: number | null; percentage?: number | null; partial?: boolean; positionProvisional?: boolean; invalidMarks?: boolean;
   schoolOpened?: number; present?: number; absent?: number; ratings?: Record<string, number>;
@@ -106,7 +106,7 @@ export async function renderReportCards(cards: Card[], rawIdentity: { schoolName
     });
     if (!grades.length) text("Not configured",side,210,right-side,9,italic);
     const summary = [["No. in class",card.classCount],
-      ["Position in class",card.positionInClass != null && card.classCount != null ? `${card.positionInClass} out of ${card.classCount}${card.positionProvisional ? "*" : ""}` : null],
+      ["Position in class",card.positionInClass != null && (card.rankingCount ?? card.classCount) != null ? `${card.positionInClass} out of ${card.rankingCount ?? card.classCount}${card.positionProvisional ? "*" : ""}` : null],
       ["Subjects offered",card.historicalMembershipUnconfirmed ? null : count],
       ["Percentage obtained",card.percentage != null ? `${fmt(card.percentage)}%` : null],
       ["Mark obtainable",fmt(obtainable)],["Mark obtained",fmt(obtained)],["Overall grade",card.overallGrade ? `${card.overallGrade}${card.partial ? "*" : ""}` : null]];
@@ -161,6 +161,8 @@ export async function renderReportCards(cards: Card[], rawIdentity: { schoolName
     rule(left+11,781,left+185); rule(right-205,781,right-13);
     text("Class Teacher’s Signature",left+11,786,174,10,bold,dark,true);
     text("Principal’s Signature & Stamp",right-205,786,192,10,bold,dark,true);
+    if (card.rankingCount != null && card.classCount != null && card.rankingCount !== card.classCount)
+      text("Position includes Active and Suspended students; class count is Active only.",left,800,right-left,8,italic,dark,true);
     text(card.invalidMarks ? "Review invalid marks or assessment weights before calculating totals." : card.partial || card.positionProvisional || card.subjects.some(s=>s.previousPartial) ? "* Provisional: based on recorded marks only. Position may change." : "NOTE: Any alteration on this result renders it invalid",left,813,right-left,10,italic,red,true);
   }
   return pdf.save();

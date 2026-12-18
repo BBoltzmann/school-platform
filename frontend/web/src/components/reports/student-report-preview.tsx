@@ -441,6 +441,16 @@ export function StudentReportPreview({
         <section className="rounded-lg border p-4" aria-label="Final report calculation">
           <h3 className="font-semibold">Recorded report calculation</h3>
           <p className="mt-1 text-xs text-muted-foreground">A subject with any recorded score counts out of 100. Missing scores add no marks; results marked provisional may change when marks are entered.</p>
+          {(report.historyUnconfirmed || report.hasUnresolvedElectives || report.unmatchedRecordedSubjects.length > 0 || report.subjects.some(subject => recordedSubjectResult(subject.assessments).invalid)) &&
+            <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="status">
+              <p className="font-semibold">Report totals and overall grade need review</p>
+              <ul className="list-disc pl-5">
+                {report.historyUnconfirmed && <li>Historical subject membership could not be confirmed.</li>}
+                {report.hasUnresolvedElectives && <li>One or more individual subject choices need confirmation.</li>}
+                {report.unmatchedRecordedSubjects.length > 0 && <li>Saved marks need subject-offering review. They have not been deleted.</li>}
+                {report.subjects.some(subject => recordedSubjectResult(subject.assessments).invalid) && <li>One or more subjects have invalid marks or assessment weights.</li>}
+              </ul>
+            </div>}
           {report.historyUnconfirmed ? <p className="mt-2 text-sm">Historical subject membership is unavailable for this period.</p> : <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Subject</th><th>CA</th><th>Exam</th><th>Total (100)</th><th>Grade</th></tr></thead>
             <tbody>{report.subjects.map(subject => {
               const result = recordedSubjectResult(subject.assessments);

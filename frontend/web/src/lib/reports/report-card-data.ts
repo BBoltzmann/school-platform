@@ -53,8 +53,9 @@ export function recordedSubjectResult(assessments: Assessment[]) {
 }
 
 export function toReportCard(report: Preview, previous?: Preview): Card {
+  const showPreviousTerm = report.academicTermSortOrder === 2 || report.academicTermSortOrder === 3;
   const prior = new Map<string, { total: number | null; partial: boolean }>();
-  if (previous && previous.studentId === report.studentId && previous.academicTermId === report.previousTermId && !previous.historyUnconfirmed)
+  if (showPreviousTerm && previous && previous.studentId === report.studentId && previous.academicTermId === report.previousTermId && !previous.historyUnconfirmed)
     for (const s of previous.subjects)
       prior.set(s.subjectId, recordedSubjectResult(s.assessments));
   const bands = [...(report.gradeBands ?? [])].sort((a,b)=>b.minimum-a.minimum);
@@ -68,16 +69,18 @@ export function toReportCard(report: Preview, previous?: Preview): Card {
   });
   const invalidMarks = subjects.some(s=>s.invalid);
   const resultsIncomplete = report.historyUnconfirmed || Boolean(report.hasUnresolvedElectives) || Boolean(report.unmatchedRecordedSubjects?.length) || invalidMarks;
-  const recorded = resultsIncomplete ? [] : report.subjects.flatMap(s=>s.assessments).filter(a=>a.rawScore !== null);
-  const rawObtainable = new D(subjects.filter(s=>s.total !== null).length).times(100);
-  const rawObtained = sumMarks(recorded);
+  // The cumulative total must equal the values printed in the Total column.
+  // Each subject total is displayed to two decimal places, half up.
+  const recorded = subjects.filter(s=>s.percent !== null);
+  const rawObtainable = new D(recorded.length).times(100);
+  const rawObtained = recorded.reduce((sum,s)=>sum.plus(s.percent!),new D(0));
   const obtainable = !resultsIncomplete && rawObtainable.gt(0) ? rawObtainable.toNumber() : null;
   const obtained = obtainable != null ? rawObtained.toNumber() : null;
   const percentage = obtainable != null ? rounded(rawObtained.times(100).div(rawObtainable)) : null;
   const partial = subjects.some(s=>s.partial);
   const overallGrade = percentage == null ? null : bands.find(b => percentage >= b.minimum)?.grade ?? null;
   return {
-    ...report, showPreviousTerm: report.academicTermSortOrder != null ? report.academicTermSortOrder > 1 : Boolean(report.previousTermId),
+    ...report, showPreviousTerm,
     overallGrade, resultsIncomplete, invalidMarks, obtained, obtainable, percentage, partial, gradeScale: bands.map((band,i)=>({ grade:band.grade, description:band.description,
       range:i===0 ? `${band.minimum}–100` : `${band.minimum}–<${bands[i-1].minimum}` })), historicalMembershipUnconfirmed: report.historyUnconfirmed,
     subjects,

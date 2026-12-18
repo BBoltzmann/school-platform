@@ -18,3 +18,9 @@ This branch adds a structural compatibility guard to the report preview and PDF 
 ## Active class population
 
 The report count and ranking use a separate active-status roster: only students whose current status is Active (case-insensitive) and whose active flag is set are included. This is the student's current status at generation time, not a reconstructed historical status. Existing historical class-export roster and individual report access remain unchanged; no student, enrollment, score or issued report is modified. A non-active student's individual or historical export has no class position, while the count reflects active classmates. If the backend lacks the new active-roster endpoint, population and ranking remain blank rather than falling back to a roster that may include inactive students. Production backend rollout and separate verification are still necessary.
+
+
+### Ranking status update (fictional tests; not deployed)
+The school clarified that current Active and Suspended students participate in position; other statuses do not. The displayed class count remains Active-only per the earlier instruction. Position uses a separate ranking-roster count, so its denominator can exceed the class count. Current status is used for historical reports too. Existing report access rules remain unchanged: if a user's role cannot read a suspended peer's report, the cohort is incomplete and the position is withheld rather than bypassing authorization. The same applies if the new backend endpoint is not deployed. Roster and individual report reads are not atomic; positions remain provisional.
+
+The supplied PDF shows subject totals but withheld aggregates; the image alone does not identify the review flag responsible. A new preview diagnostic lists applicable aggregate blockers without revealing or changing additional data. No production records were accessed or modified.
