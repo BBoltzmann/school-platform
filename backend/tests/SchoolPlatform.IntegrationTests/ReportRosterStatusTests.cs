@@ -21,6 +21,7 @@ public sealed class ReportRosterStatusTests
         Guid classId, termId;
         var active = new List<Guid>();
         var inactive = new List<Guid>();
+        var suspended = new List<Guid>();
         using (var scope = factory.Services.CreateScope())
         {
             var bootstrap = scope.ServiceProvider.GetRequiredService<ISchoolBootstrapService>();
@@ -34,7 +35,7 @@ public sealed class ReportRosterStatusTests
             var classroom = new ClassGroup(tenantId, campusId, level.Id, "Fictional Class");
             db.AddRange(session, term, level, classroom);
             int i = 0;
-            foreach (var status in new[] { "Active", "aCtIvE", "Inactive", "Graduated", "Withdrawn", "Suspended" })
+            foreach (var status in new[] { "Active", "aCtIvE", "Inactive", "Graduated", "Withdrawn", "Suspended", "sUsPeNdEd" })
             {
                 var student = new Student(tenantId, $"REPORT-TEST-{i++}", "Fictional", null, status,
                     new DateOnly(2010, 1, 1), "Female", new DateOnly(2025, 1, 1), null, null);
@@ -43,6 +44,7 @@ public sealed class ReportRosterStatusTests
                 db.StudentEnrollments.Add(new StudentEnrollment(tenantId, student.Id, session.Id, level.Id, classroom.Id, new DateOnly(2025, 1, 1), true));
                 if (status.Equals("Active", StringComparison.OrdinalIgnoreCase)) active.Add(student.Id);
                 else inactive.Add(student.Id);
+                if (status.Equals("Suspended", StringComparison.OrdinalIgnoreCase)) suspended.Add(student.Id);
                 // A legacy inconsistency must not count a non-active status even
                 // if its separate IsActive flag was left true.
                 if (status == "Suspended") db.Entry(student).Property(x => x.IsActive).CurrentValue = true;
@@ -59,10 +61,14 @@ public sealed class ReportRosterStatusTests
         Assert.NotNull(current);
         Assert.Equal(active.Order(), current.Order());
         Assert.DoesNotContain(current, id => inactive.Contains(id));
+        var ranking = await client.GetFromJsonAsync<Guid[]>($"{prefix}/ranking-roster?academicTermId={termId}");
+        Assert.NotNull(ranking);
+        Assert.Equal(active.Concat(suspended).Order(), ranking.Order());
         var historical = await client.GetFromJsonAsync<Guid[]>($"{prefix}/roster?academicTermId={termId}");
         Assert.NotNull(historical);
         Assert.Equal(active.Concat(inactive).Order(), historical.Order());
         client.DefaultRequestHeaders.Authorization = null;
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"{prefix}/active-roster?academicTermId={termId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"{prefix}/ranking-roster?academicTermId={termId}")).StatusCode);
     }
 }

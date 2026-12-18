@@ -76,10 +76,13 @@ public static class StudentReportPreviewEndpoints
         // defines current class population and rank without rewriting history.
         app.MapGet("/api/reports/classes/{classId:guid}/roster", (Guid classId, Guid academicTermId,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
-            GetClassRosterAsync(classId, academicTermId, false, db, tenant, user, ct)).RequireAuthorization();
+            GetClassRosterAsync(classId, academicTermId, "historical", db, tenant, user, ct)).RequireAuthorization();
         app.MapGet("/api/reports/classes/{classId:guid}/active-roster", (Guid classId, Guid academicTermId,
             SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
-            GetClassRosterAsync(classId, academicTermId, true, db, tenant, user, ct)).RequireAuthorization();
+            GetClassRosterAsync(classId, academicTermId, "active", db, tenant, user, ct)).RequireAuthorization();
+        app.MapGet("/api/reports/classes/{classId:guid}/ranking-roster", (Guid classId, Guid academicTermId,
+            SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct) =>
+            GetClassRosterAsync(classId, academicTermId, "ranking", db, tenant, user, ct)).RequireAuthorization();
 
         app.MapMethods("/api/students/{studentId:guid}/report-preview", ["GET", "PUT"], async (
             HttpRequest request,
@@ -632,7 +635,7 @@ public static class StudentReportPreviewEndpoints
         }).RequireAuthorization();
     }
 
-    private static async Task<IResult> GetClassRosterAsync(Guid classId, Guid academicTermId, bool activeOnly,
+    private static async Task<IResult> GetClassRosterAsync(Guid classId, Guid academicTermId, string rosterKind,
         SchoolPlatformDbContext db, ITenantContext tenant, ICurrentUserContext user, CancellationToken ct)
     {
         if (!user.HasPermission("students.read")) return Results.Forbid();
@@ -642,8 +645,11 @@ public static class StudentReportPreviewEndpoints
         if (term is null) return Results.NotFound();
         var query = db.StudentEnrollments.AsNoTracking().Where(x => x.TenantId == tid && x.Student.TenantId == tid &&
             x.AcademicSessionId == term.AcademicSessionId);
-        if (activeOnly)
+        if (rosterKind == "active")
             query = query.Where(x => x.Student.IsActive && x.Student.Status.Trim().ToLower() == "active");
+        else if (rosterKind == "ranking")
+            query = query.Where(x => (x.Student.IsActive && x.Student.Status.Trim().ToLower() == "active") ||
+                x.Student.Status.Trim().ToLower() == "suspended");
         var enrollments = await query.OrderBy(x => x.Student.LastName).ThenBy(x => x.Student.FirstName)
             .ThenBy(x => x.Student.AdmissionNumber).Select(x => new { x.StudentId, x.ClassGroupId, x.EnrollmentDate, x.IsActive }).ToListAsync(ct);
         var archivedPlacements = await SubjectOfferingHistory.ResolvePlacementsAsync(db, tid,
