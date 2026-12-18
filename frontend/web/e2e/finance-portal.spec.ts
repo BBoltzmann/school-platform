@@ -516,8 +516,11 @@ test("next-session billing previews a class rate and repeat generation leaves ch
   const carriedCreditLine = creditBillAfter.bill.lines.find((line: { description: string }) => line.description.startsWith("Carry-forward credit"));
   expect(carriedCreditLine).toBeDefined();
   expect(carriedCreditLine.amount).toBeCloseTo(Math.abs(creditStudent.balance), 2);
-  expect(creditBillAfter.bill.creditAdjustments - creditBillBefore.bill.creditAdjustments).toBeCloseTo(Math.abs(creditStudent.balance), 2);
-  expect(creditBillAfter.bill.creditBalance - creditBillBefore.bill.creditBalance).toBeCloseTo(Math.abs(creditStudent.balance), 2);
+  const carriedCredit = Math.abs(creditStudent.balance);
+  // The carried credit first offsets destination-term charges; only the remainder is a credit balance.
+  expect(creditBillAfter.bill.creditAdjustments - creditBillBefore.bill.creditAdjustments).toBeCloseTo(carriedCredit, 2);
+  expect(creditBillAfter.bill.outstandingBalance).toBeCloseTo(Math.max(0, creditBillBefore.bill.outstandingBalance - carriedCredit), 2);
+  expect(creditBillAfter.bill.creditBalance).toBeCloseTo(Math.max(0, creditBillBefore.bill.creditBalance + carriedCredit - creditBillBefore.bill.outstandingBalance), 2);
   const after = await fetchOverview(page, fixture.sessionId, fixture.termTwoId);
   expect(after.body.totalBilled).toBe(before.body.totalBilled);
   expect(after.body.debitAdjustments - before.body.debitAdjustments).toBeCloseTo(balances.debitAmount, 2);
